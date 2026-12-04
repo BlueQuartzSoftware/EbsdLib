@@ -32,6 +32,7 @@
 #include "H5EspritReader.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
 
 #include "H5Support/H5Lite.h"
@@ -496,6 +497,14 @@ int H5EspritReader::readHeader(hid_t parId)
 int H5EspritReader::readData(hid_t parId)
 {
   int err = -1;
+
+  // Release the pattern buffer of the previous read before new data is read. A buffer that the caller owns is kept.
+  // Otherwise each read of another scan leaks the previous buffer, and a read without patterns returns the old patterns.
+  if(m_PatternDataCleanup)
+  {
+    deallocateArrayData<uint8_t>(m_PatternData);
+  }
+  m_PatternData = nullptr;
 
   // Initialize new pointers
   size_t totalDataRows = 0;
