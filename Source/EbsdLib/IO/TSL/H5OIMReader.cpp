@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <numeric>
 #include <vector>
@@ -518,6 +519,14 @@ int H5OIMReader::readHKLFamilies(hid_t hklGid, const AngPhase::Pointer& phase)
 int H5OIMReader::readData(hid_t parId)
 {
   int err = -1;
+
+  // Release the pattern buffer of the previous read before new data is read. A buffer that the caller owns is kept.
+  // Otherwise each read of another scan leaks the previous buffer, and a read without patterns returns the old patterns.
+  if(m_PatternDataCleanup)
+  {
+    deallocateArrayData<uint8_t>(m_PatternData);
+  }
+  m_PatternData = nullptr;
 
   // Initialize new pointers
   size_t totalDataRows = 0;

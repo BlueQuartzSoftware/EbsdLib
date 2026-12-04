@@ -10,6 +10,8 @@
 
 #include <array>
 #include <filesystem>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -179,6 +181,89 @@ TEST_CASE("ebsdlib::H5PatternDatasetTest::H5OIMReaderValidatesPattern", "[EbsdLi
     CheckPatternMessage(reader->getErrorMessage(), "H5OIMReader", ebsdlib::Ang::PatternData, scanName, outputPath, expectedText);
     REQUIRE(reader->getPatternData() == nullptr);
   }
+  reader = H5OIMReader::NullPointer();
+  std::filesystem::remove(outputPath);
+}
+
+TEST_CASE("ebsdlib::H5PatternDatasetTest::H5EspritReaderReleasesPreviousPatterns", "[EbsdLib][H5PatternDatasetTest]")
+{
+  const std::filesystem::path outputPath = std::filesystem::path(ebsdlib::unit_test::k_TestTempDir) / "H5PatternDatasetTest" / "H5Esprit_RereadPatterns.h5";
+  const std::string scanName = "Section_435";
+  PreparePatternFile(PatternCase::Valid, ebsdlib::unit_test::H5EspritReaderTest::InputFile, outputPath, scanName + "/EBSD/Data/" + ebsdlib::H5Esprit::RawPatterns, hsize_t{600} * 600, -90330);
+
+  H5EspritReader::Pointer reader = H5EspritReader::New();
+  reader->setFileName(outputPath.string());
+  reader->setHDF5Path(scanName);
+  reader->setArraysToRead({ebsdlib::H5Esprit::MAD});
+
+  // A second read with the same reader replaces the pattern buffer. AddressSanitizer reports the first buffer if it leaks.
+  reader->setReadPatternData(true);
+  REQUIRE(reader->readFile() >= 0);
+  REQUIRE(reader->readFile() >= 0);
+  const uint8_t* patternsPtr = reader->getPatternData();
+  REQUIRE(patternsPtr != nullptr);
+  const std::span<const uint8_t> patterns(patternsPtr, size_t{600} * 600 * 6);
+  REQUIRE(patterns[size_t{30} * 6] == 31);
+
+  // A read without pattern data does not return the patterns of the previous read.
+  reader->setReadPatternData(false);
+  REQUIRE(reader->readFile() >= 0);
+  REQUIRE(reader->getPatternData() == nullptr);
+
+  // A buffer that the caller took ownership of is not released by the next read.
+  reader->setReadPatternData(true);
+  REQUIRE(reader->readFile() >= 0);
+  reader->setPatternDataPointerOwnership(false);
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays) The reader allocates the buffer with new[].
+  const std::unique_ptr<uint8_t[]> ownedPatterns(reader->getPatternData());
+  REQUIRE(ownedPatterns != nullptr);
+  reader->setReadPatternData(false);
+  REQUIRE(reader->readFile() >= 0);
+  REQUIRE(reader->getPatternData() == nullptr);
+  const std::span<const uint8_t> ownedSpan(ownedPatterns.get(), size_t{600} * 600 * 6);
+  REQUIRE(ownedSpan[size_t{30} * 6] == 31);
+
+  reader = H5EspritReader::NullPointer();
+  std::filesystem::remove(outputPath);
+}
+
+TEST_CASE("ebsdlib::H5PatternDatasetTest::H5OIMReaderReleasesPreviousPatterns", "[EbsdLib][H5PatternDatasetTest]")
+{
+  const std::filesystem::path outputPath = std::filesystem::path(ebsdlib::unit_test::k_TestTempDir) / "H5PatternDatasetTest" / "EdaxOIM_RereadPatterns.h5";
+  const std::string scanName = "Scan_1";
+  PreparePatternFile(PatternCase::Valid, ebsdlib::unit_test::AngImportTest::EdaxOIMH5File, outputPath, scanName + "/EBSD/Data/" + ebsdlib::Ang::PatternData, hsize_t{186} * 151, -90430);
+
+  H5OIMReader::Pointer reader = H5OIMReader::New();
+  reader->setFileName(outputPath.string());
+  reader->setHDF5Path(scanName);
+
+  // A second read with the same reader replaces the pattern buffer. AddressSanitizer reports the first buffer if it leaks.
+  reader->setReadPatternData(true);
+  REQUIRE(reader->readFile() >= 0);
+  REQUIRE(reader->readFile() >= 0);
+  const uint8_t* patternsPtr = reader->getPatternData();
+  REQUIRE(patternsPtr != nullptr);
+  const std::span<const uint8_t> patterns(patternsPtr, size_t{186} * 151 * 6);
+  REQUIRE(patterns[6] == 1);
+
+  // A read without pattern data does not return the patterns of the previous read.
+  reader->setReadPatternData(false);
+  REQUIRE(reader->readFile() >= 0);
+  REQUIRE(reader->getPatternData() == nullptr);
+
+  // A buffer that the caller took ownership of is not released by the next read.
+  reader->setReadPatternData(true);
+  REQUIRE(reader->readFile() >= 0);
+  reader->setPatternDataPointerOwnership(false);
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays) The reader allocates the buffer with new[].
+  const std::unique_ptr<uint8_t[]> ownedPatterns(reader->getPatternData());
+  REQUIRE(ownedPatterns != nullptr);
+  reader->setReadPatternData(false);
+  REQUIRE(reader->readFile() >= 0);
+  REQUIRE(reader->getPatternData() == nullptr);
+  const std::span<const uint8_t> ownedSpan(ownedPatterns.get(), size_t{186} * 151 * 6);
+  REQUIRE(ownedSpan[6] == 1);
+
   reader = H5OIMReader::NullPointer();
   std::filesystem::remove(outputPath);
 }
