@@ -46,6 +46,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -364,4 +365,55 @@ TEST_CASE("ebsdlib::CtfReaderTest::WrittenFileReadsBack", "[EbsdLib][CtfReaderTe
     RequireWrittenFileReadsBack(lfInput, (outputDir / "LF.ctf").string());
   }
   std::filesystem::remove_all(outputDir);
+}
+
+TEST_CASE("ebsdlib::CtfReaderTest::WriteFilePreservesFloatPrecision", "[EbsdLib][CtfReaderTest]")
+{
+  CtfReader reader;
+  reader.setFileName(ebsdlib::unit_test::CtfReaderTest::USInputFile1);
+  REQUIRE(reader.readFile() == 0);
+  REQUIRE(reader.getNumberOfElements() > 2);
+
+  auto* euler1Ptr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::Euler1));
+  auto* euler2Ptr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::Euler2));
+  auto* xPtr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::X));
+  auto* madPtr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::MAD));
+  REQUIRE(euler1Ptr != nullptr);
+  REQUIRE(euler2Ptr != nullptr);
+  REQUIRE(xPtr != nullptr);
+  REQUIRE(madPtr != nullptr);
+
+  // Values that four decimal places cannot hold: a small value, a value with more than four decimals, a large value
+  // and the extremes of float.
+  const std::vector<float> values = {1.0e-5f, 12.3456789f, 123456.789f, -0.333333343f, std::numeric_limits<float>::min(), std::numeric_limits<float>::max()};
+  REQUIRE(reader.getNumberOfElements() >= values.size());
+  for(size_t i = 0; i < values.size(); i++)
+  {
+    euler1Ptr[i] = values[i];
+    euler2Ptr[i] = values[i];
+    madPtr[i] = values[i];
+  }
+  xPtr[0] = 1.0e-5f;
+
+  const std::string filePath = std::string(ebsdlib::unit_test::k_TestTempDir) + "/CTF_WriteFile_float_precision_test.ctf";
+  REQUIRE(reader.writeFile(filePath) == 0);
+
+  CtfReader readBack;
+  readBack.setFileName(filePath);
+  REQUIRE(readBack.readFile() == 0);
+  REQUIRE(readBack.getNumberOfElements() == reader.getNumberOfElements());
+
+  for(const std::string& name : {ebsdlib::Ctf::Euler1, ebsdlib::Ctf::Euler2, ebsdlib::Ctf::Euler3, ebsdlib::Ctf::X, ebsdlib::Ctf::Y, ebsdlib::Ctf::MAD})
+  {
+    const auto* expectedPtr = static_cast<const float*>(reader.getPointerByName(name));
+    const auto* actualPtr = static_cast<const float*>(readBack.getPointerByName(name));
+    REQUIRE(expectedPtr != nullptr);
+    REQUIRE(actualPtr != nullptr);
+    for(size_t i = 0; i < reader.getNumberOfElements(); i++)
+    {
+      CAPTURE(name, i);
+      REQUIRE(actualPtr[i] == expectedPtr[i]);
+    }
+  }
+  std::filesystem::remove(filePath);
 }

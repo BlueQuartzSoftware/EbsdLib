@@ -41,6 +41,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 
 #include "CtfPhase.h"
@@ -1096,7 +1097,8 @@ int CtfReader::writeFile(const std::string& filepath)
           else if(1 == colInfo.aType) // float pointer
           {
             float* f32Ptr = reinterpret_cast<float*>(colInfo.ptr);
-            fprintf(f, "%0.4f\t", f32Ptr[counter]);
+            // max_digits10 significant digits read back to the same float. %g drops trailing zeros.
+            fprintf(f, "%.*g\t", std::numeric_limits<float>::max_digits10, static_cast<double>(f32Ptr[counter]));
           }
           else
           {
