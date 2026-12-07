@@ -521,11 +521,10 @@ int CtfReader::readData(std::ifstream& in)
 
   std::string buf;
 
-  // Read the column Headers and allocate the necessary arrays
-  std::getline(in, buf);
-  std::string originalHeader = getOriginalHeader();
-  originalHeader = originalHeader + buf;
-  setOriginalHeader(originalHeader);
+  // Read the column Headers and allocate the necessary arrays. The original header keeps one line per header line,
+  // so that writeFile() writes it back as it was read.
+  ::safeGetline(in, buf);
+  appendOriginalHeader(buf + "\n");
   buf = EbsdStringUtils::trimmed(buf); // Remove leading and trailing whitespace
 
   EbsdStringUtils::StringTokenType tokens = EbsdStringUtils::split(buf, '\t'); // Tokenize the array with a tab
@@ -900,8 +899,8 @@ int CtfReader::getHeaderLines(std::ifstream& reader, std::vector<std::string>& h
   {
     std::string buf;
     ::safeGetline(reader, buf);
-    // Append the line to the complete header. The trailing newline is already removed at this point
-    appendOriginalHeader(std::string(buf));
+    // safeGetline() removes the line ending (LF or CR LF). Store the line with a LF ending.
+    appendOriginalHeader(buf + "\n");
     headerLines.push_back(buf);
     if(buf.find("Phases") != std::string::npos)
     {
@@ -914,11 +913,9 @@ int CtfReader::getHeaderLines(std::ifstream& reader, std::vector<std::string>& h
   for(int p = 0; p < numPhases; ++p)
   {
     std::string buf;
-    std::getline(reader, buf);
-    appendOriginalHeader(std::string(buf));
-
-    // remove the newline at the end of the line
-    buf = EbsdStringUtils::chop(buf, 1);
+    // safeGetline() removes the line ending (LF or CR LF), so no character of the phase line is lost.
+    ::safeGetline(reader, buf);
+    appendOriginalHeader(buf + "\n");
     headerLines.push_back(buf);
   }
   setHeaderIsComplete(true);

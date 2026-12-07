@@ -44,9 +44,64 @@
 #include "EbsdLib/Test/EbsdLibTestFileLocations.h"
 
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 
 using namespace ebsdlib;
+
+namespace
+{
+/**
+ * @brief Reads the header lines of a .ctf file, through the column-name line, without their line endings.
+ */
+std::vector<std::string> ReadCtfHeaderLines(const std::string& filePath)
+{
+  std::ifstream input(filePath, std::ios_base::binary);
+  REQUIRE(input.is_open());
+  std::vector<std::string> lines;
+  std::string line;
+  while(std::getline(input, line))
+  {
+    if(!line.empty() && line.back() == '\r')
+    {
+      line.pop_back();
+    }
+    lines.push_back(line);
+    if(line.rfind("Phase\tX\tY\t", 0) == 0)
+    {
+      return lines;
+    }
+  }
+  FAIL("The file '" << filePath << "' has no column-name line.");
+  return lines;
+}
+
+/**
+ * @brief Reads a .ctf file, writes it with CtfReader::writeFile() and checks that the written file has the same
+ * header lines and reads back with the same grid.
+ */
+void RequireWrittenFileReadsBack(const std::string& inputPath, const std::string& outputPath)
+{
+  CtfReader reader;
+  reader.setFileName(inputPath);
+  REQUIRE(reader.readFile() == 0);
+  REQUIRE(reader.writeFile(outputPath) == 0);
+
+  REQUIRE(ReadCtfHeaderLines(outputPath) == ReadCtfHeaderLines(inputPath));
+
+  CtfReader readBack;
+  readBack.setFileName(outputPath);
+  int err = -1;
+  REQUIRE_NOTHROW(err = readBack.readFile());
+  REQUIRE(err == 0);
+  REQUIRE(readBack.getNumberOfElements() == reader.getNumberOfElements());
+  REQUIRE(readBack.getXCells() == reader.getXCells());
+  REQUIRE(readBack.getYCells() == reader.getYCells());
+  REQUIRE(readBack.getNumPhases() == reader.getNumPhases());
+}
+} // namespace
 
 // -----------------------------------------------------------------------------
 TEST_CASE("ebsdlib::CtfReaderTest::TestCtfReader", "[EbsdLib][CtfReaderTest]")
@@ -276,4 +331,37 @@ TEST_CASE("ebsdlib::CtfReaderTest::ThreeDimensionalFileIsNotReordered", "[EbsdLi
   DREAM3D_REQUIRED(reader.readFile(), ==, 0)
   DREAM3D_REQUIRED(reader.getZCells(), ==, 5)
   DREAM3D_REQUIRED(reader.getNumberOfElements(), ==, 125)
+}
+
+TEST_CASE("ebsdlib::CtfReaderTest::WrittenFileReadsBack", "[EbsdLib][CtfReaderTest]")
+{
+  const std::filesystem::path outputDir = std::filesystem::path(ebsdlib::unit_test::k_TestTempDir) / "CtfWrittenFileReadsBack";
+  std::filesystem::create_directories(outputDir);
+
+  SECTION("CRLF input")
+  {
+    // The fixture file ends its lines with CR LF.
+    RequireWrittenFileReadsBack(ebsdlib::unit_test::CtfReaderTest::USInputFile1, (outputDir / "CRLF.ctf").string());
+  }
+  SECTION("LF input")
+  {
+    // Convert the fixture to LF line endings, so the last character of each phase line is a real character.
+    const std::string lfInput = (outputDir / "LF_Input.ctf").string();
+    {
+      std::ifstream input(ebsdlib::unit_test::CtfReaderTest::USInputFile1, std::ios_base::binary);
+      REQUIRE(input.is_open());
+      std::ofstream output(lfInput, std::ios_base::binary);
+      std::string line;
+      while(std::getline(input, line))
+      {
+        if(!line.empty() && line.back() == '\r')
+        {
+          line.pop_back();
+        }
+        output << line << '\n';
+      }
+    }
+    RequireWrittenFileReadsBack(lfInput, (outputDir / "LF.ctf").string());
+  }
+  std::filesystem::remove_all(outputDir);
 }
