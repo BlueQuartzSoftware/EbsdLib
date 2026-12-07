@@ -70,7 +70,9 @@ void CtfPhase::convertEuropeanDecimals(std::string& line)
 // -----------------------------------------------------------------------------
 void CtfPhase::parsePhase(const std::string& line)
 {
-  EbsdStringUtils::StringTokenType tokens = EbsdStringUtils::split(line, '\t');
+  // Keep empty fields: Internal1, Internal2 and the comment can be empty, and dropping them would shift the fields
+  // that follow.
+  EbsdStringUtils::StringTokenType tokens = EbsdStringUtils::split(line, {'\t'}, true);
 
   convertEuropeanDecimals(tokens[0]);
   convertEuropeanDecimals(tokens[1]);
@@ -98,7 +100,7 @@ void CtfPhase::parsePhase(const std::string& line)
   {
     m_Comment = tokens[4];
   }
-  else if(tokens.size() == 8)
+  else if(tokens.size() >= 8) // A tab at the end of the line adds an empty ninth field.
   {
     m_SpaceGroup = std::stoi(tokens[4]);
     m_Internal1 = tokens[5];

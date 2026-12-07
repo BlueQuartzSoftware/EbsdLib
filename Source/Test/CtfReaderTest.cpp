@@ -37,6 +37,7 @@
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
 #include <catch2/catch.hpp>
 
+#include "EbsdLib/IO/HKL/CtfPhase.h"
 #include "EbsdLib/IO/HKL/CtfReader.h"
 
 #include "UnitTestSupport.hpp"
@@ -416,4 +417,74 @@ TEST_CASE("ebsdlib::CtfReaderTest::WriteFilePreservesFloatPrecision", "[EbsdLib]
     }
   }
   std::filesystem::remove(filePath);
+}
+
+TEST_CASE("ebsdlib::CtfReaderTest::PhaseLineWithEmptyFields", "[EbsdLib][CtfReaderTest]")
+{
+  // A phase line has 8 tab-separated fields: lattice constants, lattice angles, name, Laue group, space group,
+  // Internal1, Internal2 and comment. Internal1 and Internal2 can be empty (GitHub issue #16).
+  SECTION("Empty Internal1 and Internal2")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\tPhase comment");
+    REQUIRE(phase->getPhaseName() == "bcc");
+    REQUIRE(phase->getLaueGroup() == ebsdlib::Ctf::LaueGroupTable::LG_Cubic_High);
+    REQUIRE(phase->getSpaceGroup() == 229);
+    REQUIRE(phase->getInternal1().empty());
+    REQUIRE(phase->getInternal2().empty());
+    REQUIRE(phase->getComment() == "Phase comment");
+  }
+  SECTION("Empty Internal1, Internal2 and comment")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\t");
+    REQUIRE(phase->getSpaceGroup() == 229);
+    REQUIRE(phase->getComment().empty());
+  }
+  SECTION("All fields present")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("3.231;3.231;5.148\t90;90;120\tZirc-alloy4\t9\t194\t0_5.0.6.0\t-67395467\t[Zr4.cry]");
+    REQUIRE(phase->getPhaseName() == "Zirc-alloy4");
+    REQUIRE(phase->getSpaceGroup() == 194);
+    REQUIRE(phase->getInternal1() == "0_5.0.6.0");
+    REQUIRE(phase->getInternal2() == "-67395467");
+    REQUIRE(phase->getComment() == "[Zr4.cry]");
+  }
+  SECTION("Older five-field line")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\tPhase comment");
+    REQUIRE(phase->getSpaceGroup() == 0);
+    REQUIRE(phase->getComment() == "Phase comment");
+  }
+  SECTION("Read from a file")
+  {
+    // Replace the phase line of the fixture with the line from issue #16.
+    const std::filesystem::path filePath = std::filesystem::path(ebsdlib::unit_test::k_TestTempDir) / "CTF_PhaseLineWithEmptyFields.ctf";
+    {
+      std::ifstream input(ebsdlib::unit_test::CtfReaderTest::USInputFile1, std::ios_base::binary);
+      REQUIRE(input.is_open());
+      std::ofstream output(filePath, std::ios_base::binary);
+      std::string line;
+      bool previousWasPhases = false;
+      while(std::getline(input, line))
+      {
+        if(previousWasPhases)
+        {
+          line = "2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\tPhase comment\r";
+        }
+        previousWasPhases = line.rfind("Phases\t", 0) == 0;
+        output << line << '\n';
+      }
+    }
+    CtfReader reader;
+    reader.setFileName(filePath.string());
+    REQUIRE(reader.readFile() == 0);
+    const auto phases = reader.getPhaseVector();
+    REQUIRE(phases.size() == 1);
+    REQUIRE(phases[0]->getSpaceGroup() == 229);
+    REQUIRE(phases[0]->getComment() == "Phase comment");
+    std::filesystem::remove(filePath);
+  }
 }
