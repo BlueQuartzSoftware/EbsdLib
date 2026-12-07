@@ -530,6 +530,9 @@ int CtfReader::readData(std::ifstream& in)
 
   EbsdStringUtils::StringTokenType tokens = EbsdStringUtils::split(buf, '\t'); // Tokenize the array with a tab
 
+  // Release the columns of a previous read. Each parser frees its own buffer.
+  m_NamePointerMap.clear();
+
   ebsdlib::NumericTypes::Type pType = ebsdlib::NumericTypes::Type::UnknownNumType;
   int32_t size = static_cast<int32_t>(tokens.size());
   bool didAllocate = false;
@@ -542,6 +545,7 @@ int CtfReader::readData(std::ifstream& in)
     {
       std::stringstream ss;
       ss << "Column Header '" << name << "' has been found multiple times in the Header Row. Please check the CTF file for mistakes.";
+      setErrorCode(-110);
       setErrorMessage(ss.str());
       return -110;
     }

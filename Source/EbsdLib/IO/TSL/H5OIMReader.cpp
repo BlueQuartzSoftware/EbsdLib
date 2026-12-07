@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <numeric>
 #include <vector>
@@ -92,12 +93,19 @@ H5OIMReader::H5OIMReader()
 // -----------------------------------------------------------------------------
 H5OIMReader::~H5OIMReader()
 {
-  this->deallocateArrayData<uint8_t>(m_PatternData);
+  // A pattern buffer that the caller took ownership of belongs to the caller.
+  if(m_PatternDataCleanup)
+  {
+    this->deallocateArrayData<uint8_t>(m_PatternData);
+  }
 }
 
 // -----------------------------------------------------------------------------
 int H5OIMReader::readFile()
 {
+  // Clear the error of a previous read: readFile() returns getErrorCode() when it succeeds.
+  setErrorCode(0);
+  setErrorMessage("");
   int err = -1;
   if(m_HDF5Path.empty())
   {
@@ -146,7 +154,7 @@ int H5OIMReader::readFile()
   if(err < 0)
   {
     std::stringstream ss;
-    ss << getNameOfClass() << "Error: could not read header. " << getErrorMessage();
+    ss << getNameOfClass() << " Error: could not read header. " << getErrorMessage();
     setErrorCode(-900021);
     setErrorMessage(ss.str());
     return getErrorCode();
@@ -157,7 +165,7 @@ int H5OIMReader::readFile()
   if(err < 0)
   {
     std::stringstream ss;
-    ss << getNameOfClass() << "Error: could not read data. " << getErrorMessage();
+    ss << getNameOfClass() << " Error: could not read data. " << getErrorMessage();
     setErrorCode(-900022);
     setErrorMessage(ss.str());
     return getErrorCode();
@@ -519,6 +527,14 @@ int H5OIMReader::readData(hid_t parId)
 {
   int err = -1;
 
+  // Release the pattern buffer of the previous read before new data is read. A buffer that the caller owns is kept.
+  // Otherwise each read of another scan leaks the previous buffer, and a read without patterns returns the old patterns.
+  if(m_PatternDataCleanup)
+  {
+    deallocateArrayData<uint8_t>(m_PatternData);
+  }
+  m_PatternData = nullptr;
+
   // Initialize new pointers
   size_t totalDataRows = 0;
 
@@ -573,98 +589,116 @@ int H5OIMReader::readData(hid_t parId)
     setErrorCode(-90012);
     return -90012;
   }
+  // Closes the 'Data' group on every return path.
+  const H5ScopedGroupSentinel groupSentinel(gid, false);
+
   setNumberOfElements(totalDataRows);
-  size_t numBytes = totalDataRows * sizeof(float);
-  std::string sBuf;
-  std::stringstream ss(sBuf);
 
   if(m_ArrayNames.empty() && !m_ReadAllArrays)
   {
-    err = H5Gclose(gid);
     err = -90013;
     setErrorMessage("H5OIMReader Error: ReadAllArrays was FALSE and no other arrays were requested to be read.");
     setErrorCode(err);
     return err;
   }
 
-  ANG_READER_ALLOCATE_AND_READ(Phi1, ebsdlib::Ang::Phi1, float);
-  ANG_READER_ALLOCATE_AND_READ(Phi, ebsdlib::Ang::Phi, float);
-  ANG_READER_ALLOCATE_AND_READ(Phi2, ebsdlib::Ang::Phi2, float);
-  ANG_READER_ALLOCATE_AND_READ(ImageQuality, ebsdlib::Ang::IQ, float);
-  ANG_READER_ALLOCATE_AND_READ(ConfidenceIndex, ebsdlib::Ang::CI, float);
-  ANG_READER_ALLOCATE_AND_READ(PhaseData, ebsdlib::Ang::Phase, int);
-  ANG_READER_ALLOCATE_AND_READ(XPosition, ebsdlib::Ang::XPosition, float);
-  ANG_READER_ALLOCATE_AND_READ(YPosition, ebsdlib::Ang::YPosition, float);
-  ANG_READER_ALLOCATE_AND_READ(Fit, ebsdlib::Ang::Fit, float);
+  // Release the arrays of any scan read before, so an array that this scan does not read stays nullptr.
+  freePhi1Pointer();
+  freePhiPointer();
+  freePhi2Pointer();
+  freeImageQualityPointer();
+  freeConfidenceIndexPointer();
+  freePhaseDataPointer();
+  freeXPositionPointer();
+  freeYPositionPointer();
+  freeFitPointer();
+  freeSEMSignalPointer();
 
-  if(err < 0)
-  {
-    setNumFeatures(9);
-  }
-
-  ANG_READER_ALLOCATE_AND_READ(SEMSignal, ebsdlib::Ang::SEMSignal, float);
-  if(err < 0)
-  {
-    setNumFeatures(8);
-  }
-
-  if(m_ReadPatternData)
-  {
-    H5T_class_t type_class;
-    std::vector<hsize_t> dims;
-    size_t type_size = 0;
-    err = H5Lite::getDatasetInfo(gid, ebsdlib::Ang::PatternData, dims, type_class, type_size);
-    if(err >= 0) // Only read the pattern data if the pattern data is available.
+  // Reads one array when the caller asked for it (or for all arrays). An array nobody asked for is skipped
+  // whether or not the file holds it. The X and Y positions are always read, because readFile() uses them to
+  // place every tuple on the raster grid.
+  const auto readArray = [&](const std::string& name, DatasetPresence presence, auto setPointer) -> bool {
+    const bool alwaysRead = name == ebsdlib::Ang::XPosition || name == ebsdlib::Ang::YPosition;
+    if(!alwaysRead && !m_ReadAllArrays && m_ArrayNames.find(name) == m_ArrayNames.end())
     {
-      // The pattern dataset must hold one 2D pattern of integer pixels for each scan point.
-      int patternErr = 0;
-      std::stringstream patternMsg;
-      patternMsg << getNameOfClass() << " Error: The '" << ebsdlib::Ang::PatternData << "' dataset of scan '" << m_HDF5Path << "' in file '" << getFileName() << "'";
-      if(dims.size() != 3)
-      {
-        patternErr = -90430;
-        patternMsg << " has " << dims.size() << " dimensions but 3 (points x pattern height x pattern width) are required.";
-      }
-      else if(dims[0] != totalDataRows)
-      {
-        patternErr = -90431;
-        patternMsg << " holds " << dims[0] << " patterns but the scan has " << totalDataRows << " points (" << nColumns << " x " << nRows << ").";
-      }
-      else if(type_class != H5T_INTEGER)
-      {
-        patternErr = -90432;
-        patternMsg << " does not hold integer pixel values.";
-      }
-      if(patternErr < 0)
-      {
-        H5Gclose(gid);
-        setErrorCode(patternErr);
-        setErrorMessage(patternMsg.str());
-        return getErrorCode();
-      }
+      return true;
+    }
+    return readH5DataArray(gid, m_HDF5Path, name, presence, totalDataRows, setPointer) >= 0;
+  };
 
-      // Calculate the total number of elements to allocate for the pattern data
-      const size_t numPatternElements = std::accumulate(dims.cbegin(), dims.cend(), static_cast<size_t>(1), std::multiplies<size_t>());
-      // Set the pattern dimensions
-      m_PatternDims[0] = static_cast<int>(dims[1]);
-      m_PatternDims[1] = static_cast<int>(dims[2]);
+  // Some OIM exports, such as files written by third party tools, do not hold the 'Fit' and 'SEM Signal' arrays.
+  bool allArraysRead = readArray(ebsdlib::Ang::Phi1, DatasetPresence::Required, [this](float* ptr) { setPhi1Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Phi, DatasetPresence::Required, [this](float* ptr) { setPhiPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Phi2, DatasetPresence::Required, [this](float* ptr) { setPhi2Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::IQ, DatasetPresence::Required, [this](float* ptr) { setImageQualityPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::CI, DatasetPresence::Required, [this](float* ptr) { setConfidenceIndexPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Phase, DatasetPresence::Required, [this](int* ptr) { setPhaseDataPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::XPosition, DatasetPresence::Required, [this](float* ptr) { setXPositionPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::YPosition, DatasetPresence::Required, [this](float* ptr) { setYPositionPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Fit, DatasetPresence::Optional, [this](float* ptr) { setFitPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::SEMSignal, DatasetPresence::Optional, [this](float* ptr) { setSEMSignalPointer(ptr); });
+  if(!allArraysRead)
+  {
+    return getErrorCode();
+  }
 
-      m_PatternData = this->allocateArray<uint8_t>(numPatternElements);
-      err = H5Lite::readPointerDataset(gid, ebsdlib::Ang::PatternData, m_PatternData);
-      if(err < 0)
-      {
-        H5Gclose(gid);
-        this->deallocateArrayData<uint8_t>(m_PatternData);
-        patternMsg << " could not be read.";
-        setErrorCode(-90433);
-        setErrorMessage(patternMsg.str());
-        return getErrorCode();
-      }
+  // The pattern data is optional: it is read only when it was requested and the file holds it.
+  if(m_ReadPatternData && H5Lite::datasetExists(gid, ebsdlib::Ang::PatternData))
+  {
+    H5T_class_t typeClass = H5T_NO_CLASS;
+    std::vector<hsize_t> dims;
+    size_t typeSize = 0;
+    const herr_t infoErr = H5Lite::getDatasetInfo(gid, ebsdlib::Ang::PatternData, dims, typeClass, typeSize);
+
+    // The pattern dataset must hold one 2D pattern of integer pixels for each scan point.
+    int patternErr = 0;
+    std::stringstream patternMsg;
+    patternMsg << getNameOfClass() << " Error: The '" << ebsdlib::Ang::PatternData << "' dataset of scan '" << m_HDF5Path << "' in file '" << getFileName() << "'";
+    if(infoErr < 0)
+    {
+      patternErr = -90433;
+      patternMsg << " could not be read.";
+    }
+    else if(dims.size() != 3)
+    {
+      patternErr = -90430;
+      patternMsg << " has " << dims.size() << " dimensions but 3 (points x pattern height x pattern width) are required.";
+    }
+    else if(dims[0] != totalDataRows)
+    {
+      patternErr = -90431;
+      patternMsg << " holds " << dims[0] << " patterns but the scan has " << totalDataRows << " points (" << nColumns << " x " << nRows << ").";
+    }
+    else if(typeClass != H5T_INTEGER)
+    {
+      patternErr = -90432;
+      patternMsg << " does not hold integer pixel values.";
+    }
+    if(patternErr < 0)
+    {
+      setErrorCode(patternErr);
+      setErrorMessage(patternMsg.str());
+      return getErrorCode();
+    }
+
+    const size_t numPatternElements = std::accumulate(dims.cbegin(), dims.cend(), static_cast<size_t>(1), std::multiplies<>());
+    m_PatternDims[0] = static_cast<int>(dims[1]);
+    m_PatternDims[1] = static_cast<int>(dims[2]);
+
+    m_PatternData = this->allocateArray<uint8_t>(numPatternElements);
+    // The reader allocated this buffer, so it frees it, even after a caller took the buffer of an earlier read.
+    m_PatternDataCleanup = true;
+    if(H5Lite::readPointerDataset(gid, ebsdlib::Ang::PatternData, m_PatternData) < 0)
+    {
+      this->deallocateArrayData<uint8_t>(m_PatternData);
+      patternMsg << " could not be read.";
+      setErrorCode(-90433);
+      setErrorMessage(patternMsg.str());
+      return getErrorCode();
     }
   }
-  err = H5Gclose(gid);
 
-  return err;
+  return 0;
 }
 
 // -----------------------------------------------------------------------------

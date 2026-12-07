@@ -388,6 +388,7 @@ protected:                                                                      
       m_##var = nullptr;                                                                                                                                                                               \
     }                                                                                                                                                                                                  \
     m_##var = f;                                                                                                                                                                                       \
+    m_##var##Cleanup = true;                                                                                                                                                                           \
   }                                                                                                                                                                                                    \
                                                                                                                                                                                                        \
 public:                                                                                                                                                                                                \

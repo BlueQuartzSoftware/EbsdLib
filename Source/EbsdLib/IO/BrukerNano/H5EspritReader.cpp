@@ -32,6 +32,7 @@
 #include "H5EspritReader.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
 
 #include "H5Support/H5Lite.h"
@@ -40,6 +41,7 @@
 
 #include "EbsdLib/Core/EbsdLibConstants.h"
 #include "EbsdLib/Core/EbsdMacros.h"
+#include "EbsdLib/IO/BrukerNano/EspritConstants.h"
 #include "EbsdLib/IO/BrukerNano/EspritPhase.h"
 #include "EbsdLib/IO/ScanGridOrder.h"
 
@@ -497,6 +499,14 @@ int H5EspritReader::readData(hid_t parId)
 {
   int err = -1;
 
+  // Release the pattern buffer of the previous read before new data is read. A buffer that the caller owns is kept.
+  // Otherwise each read of another scan leaks the previous buffer, and a read without patterns returns the old patterns.
+  if(m_PatternDataCleanup)
+  {
+    deallocateArrayData<uint8_t>(m_PatternData);
+  }
+  m_PatternData = nullptr;
+
   // Initialize new pointers
   size_t totalDataRows = 0;
 
@@ -541,57 +551,70 @@ int H5EspritReader::readData(hid_t parId)
   hid_t gid = H5Gopen(parId, ebsdlib::H5Esprit::Data.c_str(), H5P_DEFAULT);
   if(gid < 0)
   {
-    setErrorMessage("H5OIMReader Error: Could not open 'Data' Group");
+    setErrorMessage("H5EspritReader Error: Could not open 'Data' Group");
     setErrorCode(-90012);
     return -90012;
   }
+  // Closes the 'Data' group on every return path.
+  const H5ScopedGroupSentinel groupSentinel(gid, false);
+
   setNumberOfElements(totalDataRows);
-  size_t numBytes = totalDataRows * sizeof(float);
-  std::string sBuf;
-  std::stringstream ss(sBuf);
 
   if(m_ArrayNames.empty() && !m_ReadAllArrays)
   {
-    err = H5Gclose(gid);
     err = -90013;
-    setErrorMessage("H5OIMReader Error: ReadAllArrays was FALSE and no other arrays were requested to be read.");
+    setErrorMessage("H5EspritReader Error: ReadAllArrays was FALSE and no other arrays were requested to be read.");
     setErrorCode(err);
     return err;
   }
 
   if(H5Lexists(gid, ebsdlib::H5Esprit::XBEAM.c_str(), H5P_DEFAULT) <= 0 || H5Lexists(gid, ebsdlib::H5Esprit::YBEAM.c_str(), H5P_DEFAULT) <= 0)
   {
-    H5Gclose(gid);
     setErrorCode(-90320);
     setErrorMessage("H5EspritReader Error: The 'X BEAM' and 'Y BEAM' datasets are required to place each measurement on the " + std::to_string(nColumns) + " x " + std::to_string(nRows) +
                     " raster grid but could not be found.");
     return getErrorCode();
   }
 
-  //  ANG_READER_ALLOCATE_AND_READ(DD, ebsdlib::H5Esprit::DD, ebsdlib::H5Esprit::DD_t);
-  // The beam coordinates are required to place every tuple on the raster grid, so read them
-  // even when the caller asked for a subset of arrays.
-  if(!m_ReadAllArrays)
-  {
-    m_ArrayNames.insert(ebsdlib::H5Esprit::XBEAM);
-    m_ArrayNames.insert(ebsdlib::H5Esprit::YBEAM);
-  }
+  // Release the arrays of any scan read before, so an array that this scan does not read stays nullptr.
+  freeMADPointer();
+  freeNIndexedBandsPointer();
+  freePHIPointer();
+  freePhasePointer();
+  freeRadonBandCountPointer();
+  freeRadonQualityPointer();
+  freeXBEAMPointer();
+  freeYBEAMPointer();
+  freephi1Pointer();
+  freephi2Pointer();
 
-  ANG_READER_ALLOCATE_AND_READ(MAD, ebsdlib::H5Esprit::MAD, ebsdlib::H5Esprit::MAD_t);
-  // ANG_READER_ALLOCATE_AND_READ(MADPhase, ebsdlib::H5Esprit::MADPhase, ebsdlib::H5Esprit::MADPhase_t);
-  ANG_READER_ALLOCATE_AND_READ(NIndexedBands, ebsdlib::H5Esprit::NIndexedBands, ebsdlib::H5Esprit::NIndexedBands_t);
-  // ANG_READER_ALLOCATE_AND_READ(PCX, ebsdlib::H5Esprit::PCX, ebsdlib::H5Esprit::PCX_t);
-  // ANG_READER_ALLOCATE_AND_READ(PCY, ebsdlib::H5Esprit::PCY, ebsdlib::H5Esprit::PCY_t);
-  ANG_READER_ALLOCATE_AND_READ(PHI, ebsdlib::H5Esprit::PHI, ebsdlib::H5Esprit::PHI_t);
-  ANG_READER_ALLOCATE_AND_READ(Phase, ebsdlib::H5Esprit::Phase, ebsdlib::H5Esprit::Phase_t);
-  ANG_READER_ALLOCATE_AND_READ(RadonBandCount, ebsdlib::H5Esprit::RadonBandCount, ebsdlib::H5Esprit::RadonBandCount_t);
-  ANG_READER_ALLOCATE_AND_READ(RadonQuality, ebsdlib::H5Esprit::RadonQuality, ebsdlib::H5Esprit::RadonQuality_t);
-  ANG_READER_ALLOCATE_AND_READ(XBEAM, ebsdlib::H5Esprit::XBEAM, ebsdlib::H5Esprit::XBEAM_t);
-  ANG_READER_ALLOCATE_AND_READ(YBEAM, ebsdlib::H5Esprit::YBEAM, ebsdlib::H5Esprit::YBEAM_t);
-  // ANG_READER_ALLOCATE_AND_READ(XSAMPLE, ebsdlib::H5Esprit::XSAMPLE, ebsdlib::H5Esprit::XSAMPLE_t);
-  // ANG_READER_ALLOCATE_AND_READ(YSAMPLE, ebsdlib::H5Esprit::YSAMPLE, ebsdlib::H5Esprit::YSAMPLE_t);
-  ANG_READER_ALLOCATE_AND_READ(phi1, ebsdlib::H5Esprit::phi1, ebsdlib::H5Esprit::phi1_t);
-  ANG_READER_ALLOCATE_AND_READ(phi2, ebsdlib::H5Esprit::phi2, ebsdlib::H5Esprit::phi2_t);
+  // Reads one array when the caller asked for it (or for all arrays). An array nobody asked for is skipped
+  // whether or not the file holds it. The beam coordinates are always read, because they place every
+  // tuple on the raster grid.
+  const auto readArray = [&](const std::string& name, DatasetPresence presence, auto setPointer) -> bool {
+    const bool alwaysRead = name == ebsdlib::H5Esprit::XBEAM || name == ebsdlib::H5Esprit::YBEAM;
+    if(!alwaysRead && !m_ReadAllArrays && m_ArrayNames.find(name) == m_ArrayNames.end())
+    {
+      return true;
+    }
+    return readH5DataArray(gid, m_HDF5Path, name, presence, totalDataRows, setPointer) >= 0;
+  };
+
+  namespace esprit = ebsdlib::H5Esprit;
+  bool allArraysRead = readArray(esprit::MAD, DatasetPresence::Required, [this](esprit::MAD_t* ptr) { setMADPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::NIndexedBands, DatasetPresence::Required, [this](esprit::NIndexedBands_t* ptr) { setNIndexedBandsPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::PHI, DatasetPresence::Required, [this](esprit::PHI_t* ptr) { setPHIPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::Phase, DatasetPresence::Required, [this](esprit::Phase_t* ptr) { setPhasePointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::RadonBandCount, DatasetPresence::Required, [this](esprit::RadonBandCount_t* ptr) { setRadonBandCountPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::RadonQuality, DatasetPresence::Required, [this](esprit::RadonQuality_t* ptr) { setRadonQualityPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::XBEAM, DatasetPresence::Required, [this](esprit::XBEAM_t* ptr) { setXBEAMPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::YBEAM, DatasetPresence::Required, [this](esprit::YBEAM_t* ptr) { setYBEAMPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::phi1, DatasetPresence::Required, [this](esprit::phi1_t* ptr) { setphi1Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(esprit::phi2, DatasetPresence::Required, [this](esprit::phi2_t* ptr) { setphi2Pointer(ptr); });
+  if(!allArraysRead)
+  {
+    return getErrorCode();
+  }
 
   if(m_ReadPatternData)
   {
@@ -622,7 +645,6 @@ int H5EspritReader::readData(hid_t parId)
       }
       if(patternErr < 0)
       {
-        H5Gclose(gid);
         setErrorCode(patternErr);
         setErrorMessage(patternMsg.str());
         return getErrorCode();
@@ -633,10 +655,11 @@ int H5EspritReader::readData(hid_t parId)
       m_PatternDims[1] = static_cast<int>(dims[2]);
 
       m_PatternData = this->allocateArray<uint8_t>(std::accumulate(dims.cbegin(), dims.cend(), static_cast<size_t>(1), std::multiplies<size_t>()));
+      // The reader allocated this buffer, so it frees it, even after a caller took the buffer of an earlier read.
+      m_PatternDataCleanup = true;
       err = H5Lite::readPointerDataset(gid, ebsdlib::H5Esprit::RawPatterns, m_PatternData);
       if(err < 0)
       {
-        H5Gclose(gid);
         this->deallocateArrayData<uint8_t>(m_PatternData);
         patternMsg << " could not be read.";
         setErrorCode(-90333);
@@ -644,13 +667,6 @@ int H5EspritReader::readData(hid_t parId)
         return getErrorCode();
       }
     }
-  }
-  err = H5Gclose(gid);
-  if(err < 0)
-  {
-    setErrorCode(-90014);
-    setErrorMessage("H5EspritReader Error: Could not close the 'Data' Group");
-    return err;
   }
   return applyRasterOrder();
 }

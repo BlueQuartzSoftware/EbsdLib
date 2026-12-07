@@ -95,6 +95,7 @@ void H5CtfVolumeReader::deletePointers()
   this->deallocateArrayData<int>(m_Phase);
   this->deallocateArrayData<float>(m_X);
   this->deallocateArrayData<float>(m_Y);
+  this->deallocateArrayData<float>(m_Z);
   this->deallocateArrayData<int>(m_Bands);
   this->deallocateArrayData<int>(m_Error);
   this->deallocateArrayData<float>(m_Euler1);
@@ -320,7 +321,9 @@ int H5CtfVolumeReader::loadData(int64_t xpoints, int64_t ypoints, int64_t zpoint
     err = reader->readFile();
     if(err < 0)
     {
-      std::cout << "H5CtfVolumeReader Error: There was an issue loading the data from the hdf5 file." << std::endl;
+      // Keep the slice reader's message: it names the slice, the file and the dataset that failed.
+      setErrorCode(-77000);
+      setErrorMessage("H5CtfVolumeReader Error: Could not read slice " + std::to_string(slice + getSliceStart()) + " of file '" + getFileName() + "'. " + reader->getErrorMessage());
       return -77000;
     }
     readerIndex = 0;

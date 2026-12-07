@@ -438,6 +438,9 @@ TEST_CASE("ebsdlib::H5AngMissingSlice", "[EbsdLib][H5AngMissingSlice]")
     reader->setFileName(fileName);
     reader->setSliceStart(0);
     CHECK(reader->loadData(x, y, 2, RefFrameZDir::LowtoHigh) == -77000);
+    CHECK(reader->getErrorCode() == -77000);
+    INFO(reader->getErrorMessage());
+    CHECK(reader->getErrorMessage().find("H5CtfReader Error: Cannot open HDF5 slice path") != std::string::npos);
   }
   SECTION("Direct missing group")
   {

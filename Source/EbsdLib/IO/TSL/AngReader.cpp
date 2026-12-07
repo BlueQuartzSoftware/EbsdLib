@@ -481,16 +481,17 @@ void AngReader::readData(std::ifstream& in, std::string& buf)
   // Initialize all the pointers and allocate memory
   setNumberOfElements(totalDataPoints);
   size_t numBytes = totalDataPoints * sizeof(float);
-  m_Phi1 = allocateArray<float>(totalDataPoints);
-  m_Phi = allocateArray<float>(totalDataPoints);
-  m_Phi2 = allocateArray<float>(totalDataPoints);
-  m_Iq = allocateArray<float>(totalDataPoints);
-  m_Ci = allocateArray<float>(totalDataPoints);
-  m_PhaseData = allocateArray<int>(totalDataPoints);
-  m_X = allocateArray<float>(totalDataPoints);
-  m_Y = allocateArray<float>(totalDataPoints);
-  m_SEMSignal = allocateArray<float>(totalDataPoints);
-  m_Fit = allocateArray<float>(totalDataPoints);
+  // The setters free the arrays of a previous read and make the reader the owner of the new arrays.
+  setPhi1Pointer(allocateArray<float>(totalDataPoints));
+  setPhiPointer(allocateArray<float>(totalDataPoints));
+  setPhi2Pointer(allocateArray<float>(totalDataPoints));
+  setImageQualityPointer(allocateArray<float>(totalDataPoints));
+  setConfidenceIndexPointer(allocateArray<float>(totalDataPoints));
+  setPhaseDataPointer(allocateArray<int>(totalDataPoints));
+  setXPositionPointer(allocateArray<float>(totalDataPoints));
+  setYPositionPointer(allocateArray<float>(totalDataPoints));
+  setSEMSignalPointer(allocateArray<float>(totalDataPoints));
+  setFitPointer(allocateArray<float>(totalDataPoints));
 
   ::memset(m_Phi1, 0, numBytes);
   ::memset(m_Phi, 0, numBytes);
@@ -577,11 +578,11 @@ void AngReader::readData(std::ifstream& in, std::string& buf)
 
   if(getNumFeatures() < 10)
   {
-    deallocateArrayData<float>(m_Fit);
+    freeFitPointer();
   }
   if(getNumFeatures() < 9)
   {
-    deallocateArrayData<float>(m_SEMSignal);
+    freeSEMSignalPointer();
   }
   if(getErrorCode() < 0)
   {

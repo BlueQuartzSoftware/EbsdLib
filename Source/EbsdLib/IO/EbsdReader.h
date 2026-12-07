@@ -35,8 +35,13 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
+#include <numeric>
+#include <sstream>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 #include "EbsdLib/Core/EbsdLibConstants.h"
 #include "EbsdLib/Core/EbsdSetGetMacros.h"
@@ -50,6 +55,23 @@ using namespace H5Support;
 
 namespace ebsdlib
 {
+namespace ebsd_reader_detail
+{
+/**
+ * @brief Gives the element type of a lambda that takes one pointer, such as `[this](float* ptr) { ... }`.
+ */
+template <typename CallableType>
+struct PointerSetterTraits : PointerSetterTraits<decltype(&CallableType::operator())>
+{
+};
+
+template <typename ClassType, typename T>
+struct PointerSetterTraits<void (ClassType::*)(T*) const>
+{
+  using ValueType = T;
+};
+} // namespace ebsd_reader_detail
+
 /**
  * @class EbsdReader EbsdReader.h EbsdLib/EbsdReader.h
  * @brief This class is the super class to read an Ebsd data file. This class is
@@ -287,6 +309,77 @@ public:
 
 protected:
   std::map<std::string, EbsdHeaderEntry::Pointer> m_HeaderMap;
+
+#ifdef EbsdLib_ENABLE_HDF5
+  /**
+   * @brief Says whether a scan's HDF5 file must hold a data array.
+   */
+  enum class DatasetPresence
+  {
+    Required, ///< A missing dataset is an error.
+    Optional  ///< A missing dataset is skipped, and its array pointer stays nullptr.
+  };
+
+  /**
+   * @brief Reads one data array of a scan from an HDF5 group into a new buffer and hands the buffer to the reader.
+   *
+   * The dataset must hold exactly one value per scan point. The values are converted to ValueType by HDF5.
+   * @param gid The HDF5 group that holds the scan's data arrays.
+   * @param scanName The scan's name or HDF5 path, used in error messages.
+   * @param datasetName The name of the dataset in the group.
+   * @param presence Whether the group must hold the dataset.
+   * @param numElements The number of points in the scan.
+   * @param setPointer A lambda that takes ownership of the buffer, for example `[this](float* ptr) { setPhi1Pointer(ptr); }`.
+   * The type of its parameter sets the type of the buffer.
+   * @return 0 when the array was read or an optional dataset is missing. Otherwise a negative error code, with the
+   * error code and message of this reader set.
+   */
+  template <typename SetPointerType>
+  int readH5DataArray(hid_t gid, const std::string& scanName, const std::string& datasetName, DatasetPresence presence, size_t numElements, SetPointerType&& setPointer)
+  {
+    using ValueType = typename ebsd_reader_detail::PointerSetterTraits<std::decay_t<SetPointerType>>::ValueType;
+    const auto setDatasetError = [&](int code, const std::string& problem) {
+      std::stringstream ss;
+      ss << getNameOfClass() << " Error: The '" << datasetName << "' dataset of scan '" << scanName << "' in file '" << getFileName() << "' " << problem;
+      setErrorCode(code);
+      setErrorMessage(ss.str());
+      return code;
+    };
+
+    if(!H5Lite::datasetExists(gid, datasetName))
+    {
+      if(presence == DatasetPresence::Optional)
+      {
+        return 0;
+      }
+      return setDatasetError(-90021, "is missing, but the reader requires it.");
+    }
+
+    std::vector<hsize_t> dims;
+    H5T_class_t typeClass = H5T_NO_CLASS;
+    size_t typeSize = 0;
+    if(H5Lite::getDatasetInfo(gid, datasetName, dims, typeClass, typeSize) < 0)
+    {
+      return setDatasetError(-90020, "could not be read.");
+    }
+    // The read below fills the whole buffer from the whole dataset, so the two sizes must match.
+    const size_t numValues = std::accumulate(dims.cbegin(), dims.cend(), static_cast<size_t>(1), std::multiplies<>());
+    if(numValues != numElements)
+    {
+      return setDatasetError(-90023, "holds " + std::to_string(numValues) + " values but the scan has " + std::to_string(numElements) + " points.");
+    }
+
+    ValueType* data = allocateArray<ValueType>(numElements);
+    if(H5Lite::readPointerDataset(gid, datasetName, data) < 0)
+    {
+      // This buffer was never handed out, so free it even when the reader does not manage its memory.
+      delete[] data;
+      return setDatasetError(-90020, "could not be read.");
+    }
+    setPointer(data);
+    return 0;
+  }
+#endif
 
 public:
   EbsdReader(const EbsdReader&) = delete;            // Copy Constructor Not Implemented
