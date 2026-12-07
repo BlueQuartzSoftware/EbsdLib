@@ -39,6 +39,7 @@
 
 #include "EbsdLib/IO/HKL/CtfPhase.h"
 #include "EbsdLib/IO/HKL/CtfReader.h"
+#include "EbsdLib/Utilities/EbsdStringUtils.hpp"
 
 #include "UnitTestSupport.hpp"
 
@@ -415,6 +416,30 @@ TEST_CASE("ebsdlib::CtfReaderTest::WriteFilePreservesFloatPrecision", "[EbsdLib]
       CAPTURE(name, i);
       REQUIRE(actualPtr[i] == expectedPtr[i]);
     }
+  }
+  // Values that four decimals hold are written with exactly four decimals, the format HKL writes for Euler angles
+  // and MAD. The last row was not changed above.
+  std::string lastRow;
+  {
+    std::ifstream written(filePath, std::ios_base::binary);
+    REQUIRE(written.is_open());
+    std::string line;
+    while(std::getline(written, line))
+    {
+      if(!line.empty())
+      {
+        lastRow = line;
+      }
+    }
+  }
+  const std::vector<std::string> tokens = EbsdStringUtils::split(lastRow, '\t');
+  REQUIRE(tokens.size() == 11);
+  for(const size_t column : {1, 2, 5, 6, 7, 8}) // X, Y, Euler1, Euler2, Euler3, MAD
+  {
+    CAPTURE(lastRow, column);
+    const size_t point = tokens[column].find('.');
+    REQUIRE(point != std::string::npos);
+    REQUIRE(tokens[column].size() - point - 1 == 4);
   }
   std::filesystem::remove(filePath);
 }
