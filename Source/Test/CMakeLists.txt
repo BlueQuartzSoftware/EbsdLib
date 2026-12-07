@@ -151,7 +151,8 @@ if(APPLE AND EbsdLib_ENABLE_LEAKS_CHECK)
   find_program(EbsdLib_LEAKS_EXECUTABLE leaks)
   if(EbsdLib_LEAKS_EXECUTABLE)
     add_test(NAME EbsdLib::ReaderMemoryLeakCheck COMMAND ${EbsdLib_LEAKS_EXECUTABLE} --atExit -- $<TARGET_FILE:${UNIT_TEST_TARGET}> "[ReaderMemoryTest]")
-    set_tests_properties(EbsdLib::ReaderMemoryLeakCheck PROPERTIES TIMEOUT 300)
+    # RUN_SERIAL: this test runs the same test cases, which write the same files, as the ReaderMemoryTest tests.
+    set_tests_properties(EbsdLib::ReaderMemoryLeakCheck PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
   endif()
 endif()
 

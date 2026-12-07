@@ -37,16 +37,74 @@
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
 #include <catch2/catch.hpp>
 
+#include "EbsdLib/IO/HKL/CtfPhase.h"
 #include "EbsdLib/IO/HKL/CtfReader.h"
+#include "EbsdLib/Utilities/EbsdStringUtils.hpp"
 
 #include "UnitTestSupport.hpp"
 
 #include "EbsdLib/Test/EbsdLibTestFileLocations.h"
 
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <limits>
+#include <string>
+#include <vector>
 
 using namespace ebsdlib;
+
+namespace
+{
+/**
+ * @brief Reads the header lines of a .ctf file, through the column-name line, without their line endings.
+ */
+std::vector<std::string> ReadCtfHeaderLines(const std::string& filePath)
+{
+  std::ifstream input(filePath, std::ios_base::binary);
+  REQUIRE(input.is_open());
+  std::vector<std::string> lines;
+  std::string line;
+  while(std::getline(input, line))
+  {
+    if(!line.empty() && line.back() == '\r')
+    {
+      line.pop_back();
+    }
+    lines.push_back(line);
+    if(line.rfind("Phase\tX\tY\t", 0) == 0)
+    {
+      return lines;
+    }
+  }
+  FAIL("The file '" << filePath << "' has no column-name line.");
+  return lines;
+}
+
+/**
+ * @brief Reads a .ctf file, writes it with CtfReader::writeFile() and checks that the written file has the same
+ * header lines and reads back with the same grid.
+ */
+void RequireWrittenFileReadsBack(const std::string& inputPath, const std::string& outputPath)
+{
+  CtfReader reader;
+  reader.setFileName(inputPath);
+  REQUIRE(reader.readFile() == 0);
+  REQUIRE(reader.writeFile(outputPath) == 0);
+
+  REQUIRE(ReadCtfHeaderLines(outputPath) == ReadCtfHeaderLines(inputPath));
+
+  CtfReader readBack;
+  readBack.setFileName(outputPath);
+  int err = -1;
+  REQUIRE_NOTHROW(err = readBack.readFile());
+  REQUIRE(err == 0);
+  REQUIRE(readBack.getNumberOfElements() == reader.getNumberOfElements());
+  REQUIRE(readBack.getXCells() == reader.getXCells());
+  REQUIRE(readBack.getYCells() == reader.getYCells());
+  REQUIRE(readBack.getNumPhases() == reader.getNumPhases());
+}
+} // namespace
 
 // -----------------------------------------------------------------------------
 TEST_CASE("ebsdlib::CtfReaderTest::TestCtfReader", "[EbsdLib][CtfReaderTest]")
@@ -276,4 +334,182 @@ TEST_CASE("ebsdlib::CtfReaderTest::ThreeDimensionalFileIsNotReordered", "[EbsdLi
   DREAM3D_REQUIRED(reader.readFile(), ==, 0)
   DREAM3D_REQUIRED(reader.getZCells(), ==, 5)
   DREAM3D_REQUIRED(reader.getNumberOfElements(), ==, 125)
+}
+
+TEST_CASE("ebsdlib::CtfReaderTest::WrittenFileReadsBack", "[EbsdLib][CtfReaderTest]")
+{
+  const std::filesystem::path outputDir = std::filesystem::path(ebsdlib::unit_test::k_TestTempDir) / "CtfWrittenFileReadsBack";
+  std::filesystem::create_directories(outputDir);
+
+  SECTION("CRLF input")
+  {
+    // The fixture file ends its lines with CR LF.
+    RequireWrittenFileReadsBack(ebsdlib::unit_test::CtfReaderTest::USInputFile1, (outputDir / "CRLF.ctf").string());
+  }
+  SECTION("LF input")
+  {
+    // Convert the fixture to LF line endings, so the last character of each phase line is a real character.
+    const std::string lfInput = (outputDir / "LF_Input.ctf").string();
+    {
+      std::ifstream input(ebsdlib::unit_test::CtfReaderTest::USInputFile1, std::ios_base::binary);
+      REQUIRE(input.is_open());
+      std::ofstream output(lfInput, std::ios_base::binary);
+      std::string line;
+      while(std::getline(input, line))
+      {
+        if(!line.empty() && line.back() == '\r')
+        {
+          line.pop_back();
+        }
+        output << line << '\n';
+      }
+    }
+    RequireWrittenFileReadsBack(lfInput, (outputDir / "LF.ctf").string());
+  }
+  std::filesystem::remove_all(outputDir);
+}
+
+TEST_CASE("ebsdlib::CtfReaderTest::WriteFilePreservesFloatPrecision", "[EbsdLib][CtfReaderTest]")
+{
+  CtfReader reader;
+  reader.setFileName(ebsdlib::unit_test::CtfReaderTest::USInputFile1);
+  REQUIRE(reader.readFile() == 0);
+  REQUIRE(reader.getNumberOfElements() > 2);
+
+  auto* euler1Ptr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::Euler1));
+  auto* euler2Ptr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::Euler2));
+  auto* xPtr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::X));
+  auto* madPtr = static_cast<float*>(reader.getPointerByName(ebsdlib::Ctf::MAD));
+  REQUIRE(euler1Ptr != nullptr);
+  REQUIRE(euler2Ptr != nullptr);
+  REQUIRE(xPtr != nullptr);
+  REQUIRE(madPtr != nullptr);
+
+  // Values that four decimal places cannot hold: a small value, a value with more than four decimals, a large value
+  // and the extremes of float.
+  const std::vector<float> values = {1.0e-5f, 12.3456789f, 123456.789f, -0.333333343f, std::numeric_limits<float>::min(), std::numeric_limits<float>::max()};
+  REQUIRE(reader.getNumberOfElements() >= values.size());
+  for(size_t i = 0; i < values.size(); i++)
+  {
+    euler1Ptr[i] = values[i];
+    euler2Ptr[i] = values[i];
+    madPtr[i] = values[i];
+  }
+  xPtr[0] = 1.0e-5f;
+
+  const std::string filePath = std::string(ebsdlib::unit_test::k_TestTempDir) + "/CTF_WriteFile_float_precision_test.ctf";
+  REQUIRE(reader.writeFile(filePath) == 0);
+
+  CtfReader readBack;
+  readBack.setFileName(filePath);
+  REQUIRE(readBack.readFile() == 0);
+  REQUIRE(readBack.getNumberOfElements() == reader.getNumberOfElements());
+
+  for(const std::string& name : {ebsdlib::Ctf::Euler1, ebsdlib::Ctf::Euler2, ebsdlib::Ctf::Euler3, ebsdlib::Ctf::X, ebsdlib::Ctf::Y, ebsdlib::Ctf::MAD})
+  {
+    const auto* expectedPtr = static_cast<const float*>(reader.getPointerByName(name));
+    const auto* actualPtr = static_cast<const float*>(readBack.getPointerByName(name));
+    REQUIRE(expectedPtr != nullptr);
+    REQUIRE(actualPtr != nullptr);
+    for(size_t i = 0; i < reader.getNumberOfElements(); i++)
+    {
+      CAPTURE(name, i);
+      REQUIRE(actualPtr[i] == expectedPtr[i]);
+    }
+  }
+  // Values that four decimals hold are written with exactly four decimals, the format HKL writes for Euler angles
+  // and MAD. The last row was not changed above.
+  std::string lastRow;
+  {
+    std::ifstream written(filePath, std::ios_base::binary);
+    REQUIRE(written.is_open());
+    std::string line;
+    while(std::getline(written, line))
+    {
+      if(!line.empty())
+      {
+        lastRow = line;
+      }
+    }
+  }
+  const std::vector<std::string> tokens = EbsdStringUtils::split(lastRow, '\t');
+  REQUIRE(tokens.size() == 11);
+  for(const size_t column : {1, 2, 5, 6, 7, 8}) // X, Y, Euler1, Euler2, Euler3, MAD
+  {
+    CAPTURE(lastRow, column);
+    const size_t point = tokens[column].find('.');
+    REQUIRE(point != std::string::npos);
+    REQUIRE(tokens[column].size() - point - 1 == 4);
+  }
+  std::filesystem::remove(filePath);
+}
+
+TEST_CASE("ebsdlib::CtfReaderTest::PhaseLineWithEmptyFields", "[EbsdLib][CtfReaderTest]")
+{
+  // A phase line has 8 tab-separated fields: lattice constants, lattice angles, name, Laue group, space group,
+  // Internal1, Internal2 and comment. Internal1 and Internal2 can be empty (GitHub issue #16).
+  SECTION("Empty Internal1 and Internal2")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\tPhase comment");
+    REQUIRE(phase->getPhaseName() == "bcc");
+    REQUIRE(phase->getLaueGroup() == ebsdlib::Ctf::LaueGroupTable::LG_Cubic_High);
+    REQUIRE(phase->getSpaceGroup() == 229);
+    REQUIRE(phase->getInternal1().empty());
+    REQUIRE(phase->getInternal2().empty());
+    REQUIRE(phase->getComment() == "Phase comment");
+  }
+  SECTION("Empty Internal1, Internal2 and comment")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\t");
+    REQUIRE(phase->getSpaceGroup() == 229);
+    REQUIRE(phase->getComment().empty());
+  }
+  SECTION("All fields present")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("3.231;3.231;5.148\t90;90;120\tZirc-alloy4\t9\t194\t0_5.0.6.0\t-67395467\t[Zr4.cry]");
+    REQUIRE(phase->getPhaseName() == "Zirc-alloy4");
+    REQUIRE(phase->getSpaceGroup() == 194);
+    REQUIRE(phase->getInternal1() == "0_5.0.6.0");
+    REQUIRE(phase->getInternal2() == "-67395467");
+    REQUIRE(phase->getComment() == "[Zr4.cry]");
+  }
+  SECTION("Older five-field line")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\tPhase comment");
+    REQUIRE(phase->getSpaceGroup() == 0);
+    REQUIRE(phase->getComment() == "Phase comment");
+  }
+  SECTION("Read from a file")
+  {
+    // Replace the phase line of the fixture with the line from issue #16.
+    const std::filesystem::path filePath = std::filesystem::path(ebsdlib::unit_test::k_TestTempDir) / "CTF_PhaseLineWithEmptyFields.ctf";
+    {
+      std::ifstream input(ebsdlib::unit_test::CtfReaderTest::USInputFile1, std::ios_base::binary);
+      REQUIRE(input.is_open());
+      std::ofstream output(filePath, std::ios_base::binary);
+      std::string line;
+      bool previousWasPhases = false;
+      while(std::getline(input, line))
+      {
+        if(previousWasPhases)
+        {
+          line = "2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\tPhase comment\r";
+        }
+        previousWasPhases = line.rfind("Phases\t", 0) == 0;
+        output << line << '\n';
+      }
+    }
+    CtfReader reader;
+    reader.setFileName(filePath.string());
+    REQUIRE(reader.readFile() == 0);
+    const auto phases = reader.getPhaseVector();
+    REQUIRE(phases.size() == 1);
+    REQUIRE(phases[0]->getSpaceGroup() == 229);
+    REQUIRE(phases[0]->getComment() == "Phase comment");
+    std::filesystem::remove(filePath);
+  }
 }
