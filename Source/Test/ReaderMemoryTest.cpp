@@ -22,8 +22,9 @@
 
 // These tests drive the readers through the paths that once leaked: reading a second scan with the same reader,
 // and reading again after the caller took ownership of an array. The assertions check the ownership state that
-// decides whether the reader frees a buffer. On macOS the 'EbsdLib::ReaderMemoryLeakCheck' test also runs this file
-// under the 'leaks' tool, which fails when any buffer is left unreachable at exit.
+// decides whether the reader frees a buffer. On macOS, configuring with EbsdLib_ENABLE_LEAKS_CHECK=ON adds the
+// 'EbsdLib::ReaderMemoryLeakCheck' test, which runs this file under the 'leaks' tool and fails when any buffer is left
+// unreachable at exit.
 
 using namespace ebsdlib;
 

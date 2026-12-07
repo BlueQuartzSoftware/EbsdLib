@@ -145,10 +145,13 @@ catch_discover_tests(${UNIT_TEST_TARGET} TEST_PREFIX "EbsdLib::")
 
 # On macOS, run the reader memory tests under the 'leaks' tool. 'leaks' exits with a non-zero code when the
 # process leaves any allocation unreachable at exit, so a leaked reader buffer fails this test.
-if(APPLE)
+# The check is opt-in: on GitHub Actions macOS runners it never finished (it takes about a second on a developer Mac).
+option(EbsdLib_ENABLE_LEAKS_CHECK "Run the reader memory tests under the macOS 'leaks' tool" OFF)
+if(APPLE AND EbsdLib_ENABLE_LEAKS_CHECK)
   find_program(EbsdLib_LEAKS_EXECUTABLE leaks)
   if(EbsdLib_LEAKS_EXECUTABLE)
     add_test(NAME EbsdLib::ReaderMemoryLeakCheck COMMAND ${EbsdLib_LEAKS_EXECUTABLE} --atExit -- $<TARGET_FILE:${UNIT_TEST_TARGET}> "[ReaderMemoryTest]")
+    set_tests_properties(EbsdLib::ReaderMemoryLeakCheck PROPERTIES TIMEOUT 300)
   endif()
 endif()
 
