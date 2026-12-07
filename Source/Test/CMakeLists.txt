@@ -29,6 +29,7 @@ set(EbsdLib_UnitTest_SRCS
     ${EbsdLibProj_SOURCE_DIR}/Source/Test/H5LatticeConstantsTest.cpp
     ${EbsdLibProj_SOURCE_DIR}/Source/Test/H5OINAReaderTest.cpp
     ${EbsdLibProj_SOURCE_DIR}/Source/Test/H5PatternDatasetTest.cpp
+    ${EbsdLibProj_SOURCE_DIR}/Source/Test/H5ReaderDataArrayTest.cpp
     ${EbsdLibProj_SOURCE_DIR}/Source/Test/IPFLegendTest.cpp
     ${EbsdLibProj_SOURCE_DIR}/Source/Test/QuaternionTest.cpp
     ${EbsdLibProj_SOURCE_DIR}/Source/Test/ODFTest.cpp

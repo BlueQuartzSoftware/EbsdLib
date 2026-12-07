@@ -174,38 +174,46 @@ int H5CtfReader::readHeaderOnly()
 // -----------------------------------------------------------------------------
 int H5CtfReader::readFile()
 {
-  int err = -1;
   if(m_HDF5Path.empty())
   {
-    std::cout << "H5CtfReader Error: HDF5 Path is empty.";
-    return -1;
+    setErrorCode(-90060);
+    setErrorMessage("H5CtfReader Error: Cannot read file '" + getFileName() + "': the HDF5 slice path is empty. Select a slice group.");
+    return getErrorCode();
   }
 
   hid_t fileId = H5Utilities::openFile(getFileName(), true);
   if(fileId < 0)
   {
-    std::cout << "H5CtfReader Error: Could not open HDF5 file '" << getFileName() << "'";
-    return -1;
+    setErrorCode(-90061);
+    setErrorMessage("H5CtfReader Error: Cannot open file '" + getFileName() + "' to read HDF5 path '" + m_HDF5Path + "'. Check that the file exists and is readable.");
+    return getErrorCode();
   }
+  H5ScopedFileSentinel sentinel(fileId, false);
 
   hid_t gid = H5Gopen(fileId, m_HDF5Path.c_str(), H5P_DEFAULT);
   if(gid < 0)
   {
-    std::cout << "H5CtfReader Error: Could not open path '" << m_HDF5Path << "'";
-    err = H5Utilities::closeFile(fileId);
-    return -1;
+    setErrorCode(-90062);
+    setErrorMessage("H5CtfReader Error: Cannot open HDF5 slice path '" + m_HDF5Path + "' in file '" + getFileName() + "'. Select a slice present in the file.");
+    return getErrorCode();
+  }
+  sentinel.addGroupId(gid);
+
+  if(readHeader(gid) < 0)
+  {
+    setErrorCode(-90063);
+    setErrorMessage("H5CtfReader Error: Cannot read the header at HDF5 path '" + m_HDF5Path + "' in file '" + getFileName() + "'. " + getErrorMessage());
+    return getErrorCode();
   }
 
-  // Read all the header information
-  err = readHeader(gid);
+  if(readData(gid) < 0)
+  {
+    setErrorCode(-90064);
+    setErrorMessage("H5CtfReader Error: Cannot read data at HDF5 path '" + m_HDF5Path + "' in file '" + getFileName() + "'. " + getErrorMessage());
+    return getErrorCode();
+  }
 
-  // Read and transform data
-  err = readData(gid);
-
-  err = H5Gclose(gid);
-  err = H5Utilities::closeFile(fileId);
-
-  return err;
+  return 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -316,43 +324,70 @@ int H5CtfReader::readData(hid_t parId)
     setErrorCode(-90012);
     return getErrorCode();
   }
+  // Closes the 'Data' group on every return path.
+  const H5ScopedGroupSentinel groupSentinel(gid, false);
 
   setNumberOfElements(totalDataRows);
-  size_t numBytes = totalDataRows * sizeof(float);
-  std::string sBuf;
-  std::stringstream ss(sBuf);
 
   if(m_ArrayNames.empty() && !m_ReadAllArrays)
   {
-    err = H5Gclose(gid);
     err = -90013;
     setErrorMessage("H5CtfReader Error: ReadAllArrays was FALSE and no other arrays were requested to be read.");
     setErrorCode(err);
     return err;
   }
 
-  // This data _SHOULD_ always be present in the file
-  ANG_READER_ALLOCATE_AND_READ(Phase, ebsdlib::Ctf::Phase, int);
-  ANG_READER_ALLOCATE_AND_READ(X, ebsdlib::Ctf::X, float);
-  ANG_READER_ALLOCATE_AND_READ(Y, ebsdlib::Ctf::Y, float);
-  ANG_READER_ALLOCATE_AND_READ(BandCount, ebsdlib::Ctf::Bands, int);
-  ANG_READER_ALLOCATE_AND_READ(Error, ebsdlib::Ctf::Error, int);
-  ANG_READER_ALLOCATE_AND_READ(Euler1, ebsdlib::Ctf::Euler1, float);
-  ANG_READER_ALLOCATE_AND_READ(Euler2, ebsdlib::Ctf::Euler2, float);
-  ANG_READER_ALLOCATE_AND_READ(Euler3, ebsdlib::Ctf::Euler3, float);
-  ANG_READER_ALLOCATE_AND_READ(MeanAngularDeviation, ebsdlib::Ctf::MAD, float);
-  ANG_READER_ALLOCATE_AND_READ(BandContrast, ebsdlib::Ctf::BC, int);
-  ANG_READER_ALLOCATE_AND_READ(BandSlope, ebsdlib::Ctf::BS, int);
-  // This data is optional in the file.
-  ANG_READER_ALLOCATE_AND_READ(Z, ebsdlib::Ctf::Z, float);
-  ANG_READER_ALLOCATE_AND_READ(GrainIndex, ebsdlib::Ctf::GrainIndex, int);
-  ANG_READER_ALLOCATE_AND_READ(GrainRandomColourR, ebsdlib::Ctf::GrainRandomColourR, int);
-  ANG_READER_ALLOCATE_AND_READ(GrainRandomColourG, ebsdlib::Ctf::GrainRandomColourG, int);
-  ANG_READER_ALLOCATE_AND_READ(GrainRandomColourB, ebsdlib::Ctf::GrainRandomColourB, int);
+  // Release the arrays of any slice read before, so an array that this slice does not read stays nullptr.
+  freePhasePointer();
+  freeXPointer();
+  freeYPointer();
+  freeBandCountPointer();
+  freeErrorPointer();
+  freeEuler1Pointer();
+  freeEuler2Pointer();
+  freeEuler3Pointer();
+  freeMeanAngularDeviationPointer();
+  freeBandContrastPointer();
+  freeBandSlopePointer();
+  freeZPointer();
+  freeGrainIndexPointer();
+  freeGrainRandomColourRPointer();
+  freeGrainRandomColourGPointer();
+  freeGrainRandomColourBPointer();
 
-  err = H5Gclose(gid);
+  // Reads one array when the caller asked for it (or for all arrays). An array nobody asked for is skipped
+  // whether or not the file holds it.
+  const auto readArray = [&](const std::string& name, DatasetPresence presence, auto setPointer) -> bool {
+    if(!m_ReadAllArrays && m_ArrayNames.find(name) == m_ArrayNames.end())
+    {
+      return true;
+    }
+    return readH5DataArray(gid, m_HDF5Path, name, presence, totalDataRows, setPointer) >= 0;
+  };
 
-  return err;
+  // Every .ctf file holds the first eleven columns. 'Z' is only in 3D files, and the grain columns only in some exports.
+  bool allArraysRead = readArray(ebsdlib::Ctf::Phase, DatasetPresence::Required, [this](int* ptr) { setPhasePointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::X, DatasetPresence::Required, [this](float* ptr) { setXPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Y, DatasetPresence::Required, [this](float* ptr) { setYPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Bands, DatasetPresence::Required, [this](int* ptr) { setBandCountPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Error, DatasetPresence::Required, [this](int* ptr) { setErrorPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Euler1, DatasetPresence::Required, [this](float* ptr) { setEuler1Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Euler2, DatasetPresence::Required, [this](float* ptr) { setEuler2Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Euler3, DatasetPresence::Required, [this](float* ptr) { setEuler3Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::MAD, DatasetPresence::Required, [this](float* ptr) { setMeanAngularDeviationPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::BC, DatasetPresence::Required, [this](int* ptr) { setBandContrastPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::BS, DatasetPresence::Required, [this](int* ptr) { setBandSlopePointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::Z, DatasetPresence::Optional, [this](float* ptr) { setZPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::GrainIndex, DatasetPresence::Optional, [this](int* ptr) { setGrainIndexPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::GrainRandomColourR, DatasetPresence::Optional, [this](int* ptr) { setGrainRandomColourRPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::GrainRandomColourG, DatasetPresence::Optional, [this](int* ptr) { setGrainRandomColourGPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ctf::GrainRandomColourB, DatasetPresence::Optional, [this](int* ptr) { setGrainRandomColourBPointer(ptr); });
+  if(!allArraysRead)
+  {
+    return getErrorCode();
+  }
+
+  return 0;
 }
 
 // -----------------------------------------------------------------------------

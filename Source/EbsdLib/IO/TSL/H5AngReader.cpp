@@ -360,44 +360,58 @@ int H5AngReader::readData(hid_t parId)
     setErrorCode(-90012);
     return getErrorCode();
   }
+  // Closes the 'Data' group on every return path.
+  const H5ScopedGroupSentinel groupSentinel(gid, false);
+
   setNumberOfElements(totalDataRows);
-  size_t numBytes = totalDataRows * sizeof(float);
-  std::string sBuf;
-  std::stringstream ss(sBuf);
 
   if(m_ArrayNames.empty() && !m_ReadAllArrays)
   {
-    err = H5Gclose(gid);
     err = -90013;
     setErrorMessage("H5AngReader Error: ReadAllArrays was FALSE and no other arrays were requested to be read.");
     setErrorCode(err);
     return err;
   }
 
-  // Initialize new pointers
-  ANG_READER_ALLOCATE_AND_READ(Phi1, ebsdlib::Ang::Phi1, float);
-  ANG_READER_ALLOCATE_AND_READ(Phi, ebsdlib::Ang::Phi, float);
-  ANG_READER_ALLOCATE_AND_READ(Phi2, ebsdlib::Ang::Phi2, float);
-  ANG_READER_ALLOCATE_AND_READ(ImageQuality, ebsdlib::Ang::ImageQuality, float);
-  ANG_READER_ALLOCATE_AND_READ(ConfidenceIndex, ebsdlib::Ang::ConfidenceIndex, float);
-  ANG_READER_ALLOCATE_AND_READ(PhaseData, ebsdlib::Ang::PhaseData, int);
-  ANG_READER_ALLOCATE_AND_READ(XPosition, ebsdlib::Ang::XPosition, float);
-  ANG_READER_ALLOCATE_AND_READ(YPosition, ebsdlib::Ang::YPosition, float);
-  ANG_READER_ALLOCATE_AND_READ(Fit, ebsdlib::Ang::Fit, float);
-  if(err < 0)
+  // Release the arrays of any slice read before, so an array that this slice does not read stays nullptr.
+  freePhi1Pointer();
+  freePhiPointer();
+  freePhi2Pointer();
+  freeImageQualityPointer();
+  freeConfidenceIndexPointer();
+  freePhaseDataPointer();
+  freeXPositionPointer();
+  freeYPositionPointer();
+  freeFitPointer();
+  freeSEMSignalPointer();
+
+  // Reads one array when the caller asked for it (or for all arrays). An array nobody asked for is skipped
+  // whether or not the file holds it.
+  const auto readArray = [&](const std::string& name, DatasetPresence presence, auto setPointer) -> bool {
+    if(!m_ReadAllArrays && m_ArrayNames.find(name) == m_ArrayNames.end())
+    {
+      return true;
+    }
+    return readH5DataArray(gid, m_HDF5Path, name, presence, totalDataRows, setPointer) >= 0;
+  };
+
+  // Older .ang files have no 'Fit' or 'SEM Signal' column, so an H5Ebsd file made from them has no such arrays.
+  bool allArraysRead = readArray(ebsdlib::Ang::Phi1, DatasetPresence::Required, [this](float* ptr) { setPhi1Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Phi, DatasetPresence::Required, [this](float* ptr) { setPhiPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Phi2, DatasetPresence::Required, [this](float* ptr) { setPhi2Pointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::ImageQuality, DatasetPresence::Required, [this](float* ptr) { setImageQualityPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::ConfidenceIndex, DatasetPresence::Required, [this](float* ptr) { setConfidenceIndexPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::PhaseData, DatasetPresence::Required, [this](int* ptr) { setPhaseDataPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::XPosition, DatasetPresence::Required, [this](float* ptr) { setXPositionPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::YPosition, DatasetPresence::Required, [this](float* ptr) { setYPositionPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::Fit, DatasetPresence::Optional, [this](float* ptr) { setFitPointer(ptr); });
+  allArraysRead = allArraysRead && readArray(ebsdlib::Ang::SEMSignal, DatasetPresence::Optional, [this](float* ptr) { setSEMSignalPointer(ptr); });
+  if(!allArraysRead)
   {
-    setNumFeatures(9);
+    return getErrorCode();
   }
 
-  ANG_READER_ALLOCATE_AND_READ(SEMSignal, ebsdlib::Ang::SEMSignal, float);
-  if(err < 0)
-  {
-    setNumFeatures(8);
-  }
-
-  err = H5Gclose(gid);
-
-  return err;
+  return 0;
 }
 
 // -----------------------------------------------------------------------------
