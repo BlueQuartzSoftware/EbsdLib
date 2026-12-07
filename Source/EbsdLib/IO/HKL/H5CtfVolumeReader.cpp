@@ -95,6 +95,7 @@ void H5CtfVolumeReader::deletePointers()
   this->deallocateArrayData<int>(m_Phase);
   this->deallocateArrayData<float>(m_X);
   this->deallocateArrayData<float>(m_Y);
+  this->deallocateArrayData<float>(m_Z);
   this->deallocateArrayData<int>(m_Bands);
   this->deallocateArrayData<int>(m_Error);
   this->deallocateArrayData<float>(m_Euler1);

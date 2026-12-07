@@ -93,7 +93,11 @@ H5OIMReader::H5OIMReader()
 // -----------------------------------------------------------------------------
 H5OIMReader::~H5OIMReader()
 {
-  this->deallocateArrayData<uint8_t>(m_PatternData);
+  // A pattern buffer that the caller took ownership of belongs to the caller.
+  if(m_PatternDataCleanup)
+  {
+    this->deallocateArrayData<uint8_t>(m_PatternData);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -679,6 +683,8 @@ int H5OIMReader::readData(hid_t parId)
     m_PatternDims[1] = static_cast<int>(dims[2]);
 
     m_PatternData = this->allocateArray<uint8_t>(numPatternElements);
+    // The reader allocated this buffer, so it frees it, even after a caller took the buffer of an earlier read.
+    m_PatternDataCleanup = true;
     if(H5Lite::readPointerDataset(gid, ebsdlib::Ang::PatternData, m_PatternData) < 0)
     {
       this->deallocateArrayData<uint8_t>(m_PatternData);

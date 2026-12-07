@@ -655,6 +655,8 @@ int H5EspritReader::readData(hid_t parId)
       m_PatternDims[1] = static_cast<int>(dims[2]);
 
       m_PatternData = this->allocateArray<uint8_t>(std::accumulate(dims.cbegin(), dims.cend(), static_cast<size_t>(1), std::multiplies<size_t>()));
+      // The reader allocated this buffer, so it frees it, even after a caller took the buffer of an earlier read.
+      m_PatternDataCleanup = true;
       err = H5Lite::readPointerDataset(gid, ebsdlib::H5Esprit::RawPatterns, m_PatternData);
       if(err < 0)
       {
