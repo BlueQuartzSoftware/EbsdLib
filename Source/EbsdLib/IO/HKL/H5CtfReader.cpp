@@ -225,7 +225,7 @@ int H5CtfReader::readHeader(hid_t parId)
   hid_t gid = H5Gopen(parId, ebsdlib::H5Aztec::Header.c_str(), H5P_DEFAULT);
   if(gid < 0)
   {
-    std::cout << "H5CtfReader Error: Could not open 'Header' Group";
+    setErrorMessage("H5CtfReader Error: Could not open the 'Header' group.");
     return -1;
   }
 

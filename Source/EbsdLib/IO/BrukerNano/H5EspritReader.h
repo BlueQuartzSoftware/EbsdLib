@@ -89,6 +89,13 @@ public:
 
   EBSD_INSTANCE_PROPERTY(bool, ReadPatternData)
 
+  /**
+   * @brief The pattern data of the last read, or nullptr when it was not requested or the scan holds none.
+   *
+   * The reader owns the buffer and frees it at the next read or when the reader is destroyed. To keep a buffer,
+   * call setPatternDataPointerOwnership(false) and then free it with delete[]. That applies to the current buffer
+   * only: the next read allocates a new buffer that the reader owns again.
+   */
   EBSD_PTR_INSTANCE_PROPERTY(uint8_t*, PatternData)
 
   EBSD_INSTANCE_2DVECTOR_PROPERTY(int, PatternDims)

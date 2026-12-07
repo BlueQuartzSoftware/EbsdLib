@@ -347,3 +347,24 @@ TEST_CASE("ebsdlib::H5ReaderDataArrayTest::H5EspritReaderMissingArrayThatWasNotR
   reader = H5EspritReader::NullPointer();
   std::filesystem::remove(filePath);
 }
+
+TEST_CASE("ebsdlib::H5ReaderDataArrayTest::H5OIMReaderSucceedsAfterAFailedRead", "[EbsdLib][H5ReaderDataArrayTest]")
+{
+  const std::filesystem::path filePath = k_OutputDir / "OIM_NoPhi1_ThenGood.h5";
+  CopyFixture(ebsdlib::unit_test::AngImportTest::EdaxOIMH5File, filePath);
+  DeleteDatasets(filePath, k_OimDataGroup, {ebsdlib::Ang::Phi1});
+
+  const H5OIMReader::Pointer reader = H5OIMReader::New();
+  reader->setHDF5Path(k_OimScan);
+  reader->setFileName(filePath.string());
+  REQUIRE(reader->readFile() < 0);
+
+  // The same reader then reads a good file. The error of the first read must not be returned again.
+  reader->setFileName(ebsdlib::unit_test::AngImportTest::EdaxOIMH5File);
+  const int err = reader->readFile();
+  INFO(reader->getErrorMessage());
+  REQUIRE(err >= 0);
+  REQUIRE(reader->getErrorCode() == 0);
+  REQUIRE(reader->getPhi1Pointer() != nullptr);
+  std::filesystem::remove(filePath);
+}

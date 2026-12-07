@@ -103,6 +103,9 @@ H5OIMReader::~H5OIMReader()
 // -----------------------------------------------------------------------------
 int H5OIMReader::readFile()
 {
+  // Clear the error of a previous read: readFile() returns getErrorCode() when it succeeds.
+  setErrorCode(0);
+  setErrorMessage("");
   int err = -1;
   if(m_HDF5Path.empty())
   {
