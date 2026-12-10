@@ -31,7 +31,9 @@
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
 #pragma once
 
+#include <algorithm>
 #include <cassert>
+#include <limits>
 
 #include "EbsdLib/Core/EbsdLibConstants.h"
 #include "EbsdLib/Core/EbsdSetGetMacros.h"
@@ -127,6 +129,19 @@ public:
   }
 
   /**
+   * @brief Returns how far a point may lie past the surface of the ball or a face of the cube
+   * and still be accepted.
+   *
+   * The surface of the ball and the faces of the cube hold the rotations by pi, and rounding can
+   * put such a point slightly outside. The tolerance is 1e-8, or 16 rounding steps of K when K
+   * has less precision than that (float).
+   */
+  static double edgeTolerance()
+  {
+    return std::max(1.0E-8, 16.0 * static_cast<double>(std::numeric_limits<K>::epsilon()));
+  }
+
+  /**
    * @brief LambertCubeToBall Converts a 3D Cube Coordinate to a 3D Sphere
    * coordinate.
    * @param xyzin
@@ -141,7 +156,7 @@ public:
     T res(3);
 
     ierr = 0;
-    if(OMHelperType::maxval(OMHelperType::absValue(xyzin)) > ((LPs::ap / 2.0) + 1.0E-8))
+    if(OMHelperType::maxval(OMHelperType::absValue(xyzin)) > ((LPs::ap / 2.0) + edgeTolerance()))
     {
       OMHelperType::splat(res, 0.0);
       ierr = -1;
@@ -255,14 +270,20 @@ public:
   }
 
   /**
-   * @brief LambertBallToCube
-   * @param xyz
-   * @param ierr
-   * @return
+   * @brief Converts a point in the homochoric ball to the matching point in the cubochoric cube.
+   *
+   * The ball has radius R1. Its surface holds the rotations by pi, and rounding can put such a
+   * point slightly outside it. A point within edgeTolerance() of the surface is moved back
+   * onto the surface. This loses nothing, because opposite points on the surface are the same
+   * rotation. LambertCubeToBall allows the same tolerance at the faces of the cube.
+   * @param xyzIn The homochoric coordinates.
+   * @param ierr Set to 0 on success, or to -1 when the point lies outside the ball.
+   * @return The cubochoric coordinates, or (0, 0, 0) when the point lies outside the ball.
    */
-  static T LambertBallToCube(const T& xyz, int& ierr)
+  static T LambertBallToCube(const T& xyzIn, int& ierr)
   {
     K rs;
+    T xyz(xyzIn);
     T xyz3(3), xyz2(3), xyz1(3);
     K qxy, q2xy, sq2xy, q, ac, T1inv, T2inv, sx, sy, qx2y, sqx2y, tt;
     int p = 0;
@@ -271,11 +292,16 @@ public:
     ierr = 0;
 
     rs = sqrt(OMHelperType::sumofSquares(xyz));
-    if(rs > LPs::R1)
+    if(rs > LPs::R1 + edgeTolerance())
     {
       OMHelperType::splat(res, 0.0);
       ierr = -1;
       return res;
+    }
+    if(rs > LPs::R1)
+    {
+      OMHelperType::scalarMultiply(xyz, static_cast<K>(LPs::R1 / rs));
+      rs = static_cast<K>(LPs::R1);
     }
 
     if(OMHelperType::maxval(OMHelperType::absValue(xyz)) == 0.0)

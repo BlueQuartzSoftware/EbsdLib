@@ -12,6 +12,7 @@
 #include "EbsdLib/Orientation/Rodrigues.hpp"
 
 #include <cmath>
+#include <string>
 
 using namespace ebsdlib;
 
@@ -270,4 +271,71 @@ TEST_CASE("ebsdlib::OrientationTransformationTest::Quaternion_ScalarPartRounding
   AxisAngleFType axNeg = qNeg.toAxisAngle();
   checkFinite(axNeg, 4);
   CHECK(axNeg[3] == Approx(0.0f).margin(1.0e-3f));
+}
+
+// =============================================================================
+// Rotations by pi: the homochoric vector lies on the surface of the homochoric
+// ball, and rounding can push it just outside. The cubochoric conversion must
+// still return the same rotation, not the identity.
+// =============================================================================
+
+namespace
+{
+/**
+ * @brief Returns the absolute dot product of two quaternions. A value of 1 means
+ * both quaternions describe the same rotation (q and -q are the same rotation).
+ */
+template <typename T>
+T quaternionAbsDot(const Quaternion<T>& lhs, const Quaternion<T>& rhs)
+{
+  return std::abs((lhs.x() * rhs.x()) + (lhs.y() * rhs.y()) + (lhs.z() * rhs.z()) + (lhs.w() * rhs.w()));
+}
+} // namespace
+
+// -----------------------------------------------------------------------------
+TEST_CASE("ebsdlib::OrientationTransformationTest::RotationByPi_CubochoricRoundTrip_Double", "[EbsdLib][OrientationTransformationTest]")
+{
+  // With this phi1, the axis from toAxisAngle() comes out with a length one rounding
+  // step above 1, so the homochoric vector lands just outside the homochoric ball.
+  const EulerDType euler(1.1780972450961731, ebsdlib::constants::k_PiD, 0.0);
+  const QuaternionDType quat = euler.toQuaternion();
+  const CubochoricDType cubochoric = quat.toAxisAngle().toCubochoric();
+  const QuaternionDType quatBack = cubochoric.toQuaternion();
+
+  INFO("cubochoric: " << cubochoric[0] << ", " << cubochoric[1] << ", " << cubochoric[2]);
+  CHECK_FALSE((cubochoric[0] == 0.0 && cubochoric[1] == 0.0 && cubochoric[2] == 0.0));
+  CHECK(quaternionAbsDot(quat, quatBack) == Approx(1.0).margin(1.0e-6));
+}
+
+// -----------------------------------------------------------------------------
+TEST_CASE("ebsdlib::OrientationTransformationTest::RotationByPi_CubochoricRoundTrip_Float", "[EbsdLib][OrientationTransformationTest]")
+{
+  // Phi = 180 degrees stored as a float. Every (phi1, phi2) pair is a rotation by
+  // (almost exactly) pi, so every homochoric vector sits on the surface of the ball.
+  const float phi = static_cast<float>(ebsdlib::constants::k_PiD);
+  const float step = static_cast<float>(2.0 * ebsdlib::constants::k_PiD / 36.0);
+  int failures = 0;
+  std::string firstFailure;
+  for(int i = 0; i < 36; i++)
+  {
+    for(int j = 0; j < 36; j++)
+    {
+      const float phi1 = static_cast<float>(i) * step;
+      const float phi2 = static_cast<float>(j) * step;
+      const EulerFType euler(phi1, phi, phi2);
+      const QuaternionFType quat = euler.toQuaternion();
+      const QuaternionFType quatBack = quat.toAxisAngle().toCubochoric().toQuaternion();
+      const float absDot = quaternionAbsDot(quat, quatBack);
+      if(std::abs(absDot - 1.0f) > 1.0e-4f)
+      {
+        if(failures == 0)
+        {
+          firstFailure = "phi1 = " + std::to_string(phi1) + ", phi2 = " + std::to_string(phi2) + ", |dot| = " + std::to_string(absDot);
+        }
+        failures++;
+      }
+    }
+  }
+  INFO("First failure: " << firstFailure);
+  REQUIRE(failures == 0);
 }
