@@ -447,7 +447,8 @@ TEST_CASE("ebsdlib::CtfReaderTest::WriteFilePreservesFloatPrecision", "[EbsdLib]
 TEST_CASE("ebsdlib::CtfReaderTest::PhaseLineWithEmptyFields", "[EbsdLib][CtfReaderTest]")
 {
   // A phase line has 8 tab-separated fields: lattice constants, lattice angles, name, Laue group, space group,
-  // Internal1, Internal2 and comment. Internal1 and Internal2 can be empty (GitHub issue #16).
+  // Internal1, Internal2 and comment. Internal1 and Internal2 can be empty (GitHub issue #16). The space group can also
+  // be empty and then reads as 0.
   SECTION("Empty Internal1 and Internal2")
   {
     const CtfPhase::Pointer phase = CtfPhase::New();
@@ -465,6 +466,17 @@ TEST_CASE("ebsdlib::CtfReaderTest::PhaseLineWithEmptyFields", "[EbsdLib][CtfRead
     phase->parsePhase("2.866;2.866;2.866\t90.000;90.000;90.000\tbcc\t11\t229\t\t\t");
     REQUIRE(phase->getSpaceGroup() == 229);
     REQUIRE(phase->getComment().empty());
+  }
+  SECTION("Empty space group, Internal1 and Internal2")
+  {
+    const CtfPhase::Pointer phase = CtfPhase::New();
+    phase->parsePhase("3.625;3.625;3.625\t90;90;90\tCopper\t11\t\t\t\tcomment");
+    REQUIRE(phase->getPhaseName() == "Copper");
+    REQUIRE(phase->getLaueGroup() == ebsdlib::Ctf::LaueGroupTable::LG_Cubic_High);
+    REQUIRE(phase->getSpaceGroup() == 0);
+    REQUIRE(phase->getInternal1().empty());
+    REQUIRE(phase->getInternal2().empty());
+    REQUIRE(phase->getComment() == "comment");
   }
   SECTION("All fields present")
   {

@@ -102,7 +102,7 @@ void CtfPhase::parsePhase(const std::string& line)
   }
   else if(tokens.size() >= 8) // A tab at the end of the line adds an empty ninth field.
   {
-    m_SpaceGroup = std::stoi(tokens[4]);
+    m_SpaceGroup = tokens[4].empty() ? 0 : std::stoi(tokens[4]);
     m_Internal1 = tokens[5];
     m_Internal2 = tokens[6];
     m_Comment = tokens[7];
