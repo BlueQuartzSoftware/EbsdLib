@@ -71,11 +71,11 @@ unsigned int EspritPhase::determineOrientationOpsIndex()
     return ebsdlib::CrystalStructure::OrthoRhombic;
   }
 
-  if(sg >= 75 && sg <= 89)
+  if(sg >= 75 && sg <= 88)
   {
     return ebsdlib::CrystalStructure::Tetragonal_Low;
   }
-  if(sg >= 90 && sg <= 142)
+  if(sg >= 89 && sg <= 142)
   {
     return ebsdlib::CrystalStructure::Tetragonal_High;
   }
