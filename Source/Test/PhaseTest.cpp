@@ -207,6 +207,16 @@ TEST_CASE("ebsdlib::PhaseTest::EspritPhase_PhaseIndex", "[EbsdLib][PhaseTest]")
   REQUIRE(phase->getPhaseIndex() == 3);
 }
 
+// -----------------------------------------------------------------------------
+TEST_CASE("ebsdlib::PhaseTest::EspritPhase_TetragonalSpaceGroups", "[EbsdLib][PhaseTest]")
+{
+  auto phase = EspritPhase::New();
+  phase->setIT(88);
+  CHECK(phase->determineOrientationOpsIndex() == ebsdlib::CrystalStructure::Tetragonal_Low);
+  phase->setIT(89);
+  CHECK(phase->determineOrientationOpsIndex() == ebsdlib::CrystalStructure::Tetragonal_High);
+}
+
 TEST_CASE("ebsdlib::PhaseTest::CtfPhase_PrintInvalidSpaceGroup", "[EbsdLib][PhaseTest]")
 {
   const int spaceGroup = GENERATE(0, 231);
