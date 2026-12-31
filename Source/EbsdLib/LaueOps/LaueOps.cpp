@@ -156,7 +156,68 @@ LaueOps::LaueOps(const std::array<double, 3>& odfDimInit, const std::array<doubl
 // -----------------------------------------------------------------------------
 LaueOps::~LaueOps() = default;
 
-double LaueOps::odfBinInBallFraction(int bin) const
+// -----------------------------------------------------------------------------
+int LaueOps::classifyOdfBox(const std::array<double, 3>& center, const std::array<double, 3>& halfWidths) const
+{
+  double minRadiusSquared = 0.0;
+  double maxRadiusSquared = 0.0;
+  for(size_t index = 0; index < 3; ++index)
+  {
+    const double minDistance = std::max(0.0, std::abs(center[index]) - halfWidths[index]);
+    const double maxDistance = std::abs(center[index]) + halfWidths[index];
+    minRadiusSquared += minDistance * minDistance;
+    maxRadiusSquared += maxDistance * maxDistance;
+  }
+  constexpr double k_RadiusSquared = LPs::R1 * LPs::R1;
+  if(minRadiusSquared > k_RadiusSquared)
+  {
+    return -1;
+  }
+  bool inside = maxRadiusSquared <= k_RadiusSquared;
+  const size_t count = getNumSymOps();
+  if(count > 1)
+  {
+    // For quaternion (v,w), the group contains each symmetry s and its inverse.
+    // Neither increases |w| exactly when |s.v dot v| <= (1 - |s.w|) w (w >= 0).
+    // With h = r v/|v| this gives |s.v dot h| <= (1 - |s.w|) r cot(theta/2).
+    // The radial factor decreases from 1 to 0, so its extrema occur at the
+    // nearest and farthest radii. The linear projection has exact box bounds.
+    auto radial = [](double radiusSquared) {
+      if(radiusSquared < 1.e-8)
+      {
+        return 1.0;
+      }
+      double cosHalfAngle = LPs::tfit[15];
+      for(int j = 14; j >= 0; --j)
+      {
+        cosHalfAngle = cosHalfAngle * radiusSquared + LPs::tfit[j];
+      }
+      return std::abs(cosHalfAngle) * std::sqrt(radiusSquared / (1 - cosHalfAngle * cosHalfAngle));
+    };
+    const double upper = radial(minRadiusSquared);
+    const double lower = radial(std::min(maxRadiusSquared, k_RadiusSquared));
+    for(size_t index = 0; index < count; ++index)
+    {
+      const auto symmetry = getQuatSymOp(index);
+      const double scale = 1 - std::abs(symmetry.w());
+      if(scale == 0)
+      {
+        continue;
+      }
+      const double dot = std::abs(symmetry.x() * center[0] + symmetry.y() * center[1] + symmetry.z() * center[2]);
+      const double range = std::abs(symmetry.x()) * halfWidths[0] + std::abs(symmetry.y()) * halfWidths[1] + std::abs(symmetry.z()) * halfWidths[2];
+      if(dot - range > scale * upper + 1.e-14)
+      {
+        return -1;
+      }
+      inside &= dot + range <= scale * lower + 1.e-14;
+    }
+  }
+  return inside ? 1 : 0;
+}
+
+// -----------------------------------------------------------------------------
+double LaueOps::odfBinFundamentalZoneFraction(int bin) const
 {
   if(bin < 0 || static_cast<size_t>(bin) >= getODFSize())
   {
@@ -167,28 +228,19 @@ double LaueOps::odfBinInBallFraction(int bin) const
   const auto binIndex = static_cast<size_t>(bin);
   const std::array<size_t, 3> phi = {binIndex % bins[0], (binIndex / bins[0]) % bins[1], binIndex / (bins[0] * bins[1])};
   std::array<double, 3> origin;
-  double nearestSquared = 0.0;
-  double farthestSquared = 0.0;
+  std::array<double, 3> center;
+  std::array<double, 3> halfWidths;
   for(size_t axis = 0; axis < 3; ++axis)
   {
     origin[axis] = m_OdfDimStep[axis] * static_cast<double>(phi[axis]);
-    const double lower = origin[axis] - m_OdfDimInit[axis];
-    const double upper = origin[axis] + m_OdfDimStep[axis] - m_OdfDimInit[axis];
-    const double nearest = std::max({lower, -upper, 0.0});
-    const double farthest = std::max(std::abs(lower), std::abs(upper));
-    nearestSquared += nearest * nearest;
-    farthestSquared += farthest * farthest;
+    halfWidths[axis] = m_OdfDimStep[axis] / 2.0;
+    center[axis] = origin[axis] - m_OdfDimInit[axis] + halfWidths[axis];
   }
-  constexpr double k_RadiusSquared = LPs::R1 * LPs::R1;
-  if(nearestSquared >= k_RadiusSquared)
+  const int classification = classifyOdfBox(center, halfWidths);
+  if(classification != 0)
   {
-    return 0.0;
+    return classification > 0 ? 1.0 : 0.0;
   }
-  if(farthestSquared <= k_RadiusSquared)
-  {
-    return 1.0;
-  }
-
   constexpr int k_Subdivisions = 6;
   int insideCount = 0;
   for(int z = 0; z < k_Subdivisions; ++z)
@@ -200,7 +252,7 @@ double LaueOps::odfBinInBallFraction(int bin) const
       for(int x = 0; x < k_Subdivisions; ++x)
       {
         const double h1 = origin[0] + m_OdfDimStep[0] * ((x + 0.5) / k_Subdivisions) - m_OdfDimInit[0];
-        insideCount += h1 * h1 + h2 * h2 + h3 * h3 <= k_RadiusSquared;
+        insideCount += classifyOdfBox({h1, h2, h3}, {}) > 0;
       }
     }
   }
@@ -209,7 +261,7 @@ double LaueOps::odfBinInBallFraction(int bin) const
 
 bool LaueOps::isOdfBinReachable(int bin) const
 {
-  return odfBinInBallFraction(bin) > 0.0;
+  return odfBinFundamentalZoneFraction(bin) > 0.0;
 }
 
 uint64_t LaueOps::clampFallbackCount() const
@@ -820,18 +872,20 @@ void LaueOps::_calcDetermineHomochoricValues(double random[3], double init[3], d
 }
 
 // -----------------------------------------------------------------------------
-bool LaueOps::_calcDetermineHomochoricValuesInBall(double random[3], double init[3], double step[3], int32_t phi[3], double& r1, double& r2, double& r3) const
+bool LaueOps::_calcDetermineHomochoricValuesInFundamentalZone(double random[3], double init[3], double step[3], int32_t phi[3], double& r1, double& r2, double& r3) const
 {
   constexpr double k_RadiusSquared = LPs::R1 * LPs::R1;
   constexpr int32_t k_MaxRedraws = 4096;
 
   _calcDetermineHomochoricValues(random, init, step, phi, r1, r2, r3);
   auto isInBall = [&r1, &r2, &r3, k_RadiusSquared]() { return r1 * r1 + r2 * r2 + r3 * r3 <= k_RadiusSquared; };
-  if(isInBall())
+  if(classifyOdfBox({r1, r2, r3}, {}) > 0)
   {
     return true;
   }
 
+  const auto bins = getOdfNumBins();
+  const bool reachable = isOdfBinReachable(static_cast<int>(phi[0] + bins[0] * (phi[1] + bins[1] * phi[2])));
   uint64_t state = 0x243F6A8885A308D3ULL;
   for(size_t index = 0; index < 3; index++)
   {
@@ -839,16 +893,20 @@ bool LaueOps::_calcDetermineHomochoricValuesInBall(double random[3], double init
     state = MixBits(state ^ static_cast<uint64_t>(static_cast<int64_t>(phi[index])));
   }
 
-  for(int32_t redraw = 0; redraw < k_MaxRedraws; redraw++)
+  for(int32_t redraw = 0; reachable && redraw < k_MaxRedraws; redraw++)
   {
     double redrawnRandom[3] = {NextUnitInterval(state), NextUnitInterval(state), NextUnitInterval(state)};
     _calcDetermineHomochoricValues(redrawnRandom, init, step, phi, r1, r2, r3);
-    if(isInBall())
+    if(classifyOdfBox({r1, r2, r3}, {}) > 0)
     {
       return true;
     }
   }
 
+  if(isInBall())
+  {
+    return true;
+  }
   m_ClampFallbackCount.fetch_add(1, std::memory_order_relaxed);
   const double scale = LPs::R1 / std::sqrt(r1 * r1 + r2 * r2 + r3 * r3);
   r1 *= scale;

@@ -141,24 +141,24 @@ public:
   virtual size_t getODFSize() const = 0;
 
   /**
-   * @brief Estimates the fraction of an ODF bin inside the homochoric ball.
+   * @brief Estimates the fraction of an ODF bin inside the fundamental zone.
    * @param bin Linear ODF bin index.
    * @return Fraction in [0, 1], or zero for an invalid index.
    * @note Boundary bins use 216 cell centers on a fixed 6-by-6-by-6 grid.
-   * Fully inside and fully outside boxes use exact corner bounds. A sub-grid can miss a thin intersection.
+   * Fully inside and fully outside boxes use conservative interval bounds. A sub-grid can miss a thin intersection.
    */
-  double odfBinInBallFraction(int bin) const;
+  double odfBinFundamentalZoneFraction(int bin) const;
 
   /**
-   * @brief Tests whether the bin has a positive estimated in-ball volume.
+   * @brief Tests whether the bin has a positive estimated fundamental-zone volume.
    * @param bin Linear ODF bin index.
-   * @return True if odfBinInBallFraction(bin) is greater than zero.
+   * @return True if odfBinFundamentalZoneFraction(bin) is greater than zero.
    */
   bool isOdfBinReachable(int bin) const;
 
   /**
    * @brief Returns this instance's cumulative homochoric clamp fallback count.
-   * @return Number of exhausted rejection-sampling attempts since the last reset.
+   * @return Number of radial clamps since reset. An unreachable bin counts only if its first point lies outside the ball; a reachable bin counts only if redraws are exhausted outside the ball.
    * @note Concurrent samplers update the counter atomically.
    */
   uint64_t clampFallbackCount() const;
@@ -686,7 +686,7 @@ protected:
   void _calcDetermineHomochoricValues(double random[3], double init[3], double step[3], int32_t phi[3], double& r1, double& r2, double& r3) const;
 
   /**
-   * @brief Samples a homochoric point in the selected ODF bin and restricts the result to the homochoric ball.
+   * @brief Samples a homochoric point in the selected ODF bin and rejects points outside the fundamental zone for reachable bins.
    * @param random Initial offsets in the selected bin.
    * @param init Half-width of each ODF grid dimension.
    * @param step Width of one bin in each ODF grid dimension.
@@ -694,11 +694,12 @@ protected:
    * @param r1 Receives the first homochoric coordinate.
    * @param r2 Receives the second homochoric coordinate.
    * @param r3 Receives the third homochoric coordinate.
-   * @return True if the initial point or a redrawn point is in the homochoric ball. False if the function clamps the final point.
-   * @note The sampler permits 4096 redraws. The clamp is a numerical last resort that a fraction-weighted ODF should never trigger.
-   * Each fallback increments clampFallbackCount().
+   * @return True when the selected point is in the ball. False when it was radially clamped.
+   * @note Reachable bins permit 4096 redraws to find a point in the zone. Unreachable bins
+   * keep their initial point if it lies in the ball. A final point outside the ball is
+   * clamped radially and increments clampFallbackCount().
    */
-  bool _calcDetermineHomochoricValuesInBall(double random[3], double init[3], double step[3], int32_t phi[3], double& r1, double& r2, double& r3) const;
+  bool _calcDetermineHomochoricValuesInFundamentalZone(double random[3], double init[3], double step[3], int32_t phi[3], double& r1, double& r2, double& r3) const;
 
   /**
    * @brief
@@ -724,9 +725,20 @@ protected:
    */
   static QuatD ConvertToFZ(const std::vector<QuatD>& quatsym, const QuatD& qr, FZType fzType, AxisOrderingType order);
 
-private:
   const std::array<double, 3> m_OdfDimInit;
   const std::array<double, 3> m_OdfDimStep;
+
+private:
+  /**
+   * @brief Tests whether an axis-aligned box in homochoric space lies inside the fundamental zone.
+   *
+   * A point is in the zone when it is in the homochoric ball and no symmetry operator gives an equivalent
+   * rotation with a smaller angle. getODFFZRod() folds orientations into the same zone.
+   * @param center Center of the box.
+   * @param halfWidths Half of the box size along each axis. Use zeros to test a single point.
+   * @return 1 if the whole box is inside, -1 if the whole box is outside, or 0 if the bounds do not decide. A point never gives 0.
+   */
+  int classifyOdfBox(const std::array<double, 3>& center, const std::array<double, 3>& halfWidths) const;
   mutable std::atomic<uint64_t> m_ClampFallbackCount = 0;
 
 public:

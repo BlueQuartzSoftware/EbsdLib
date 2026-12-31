@@ -84,7 +84,7 @@ namespace Monoclinic
 
 constexpr std::array<size_t, 3> k_OdfNumBins = {72, 36, 72}; // Represents a 5Deg bin in homochoric space
 
-static const std::array<double, 3> k_OdfDimInitValue = {std::pow((0.7f * ((ebsdlib::constants::k_PiD)-std::sin((ebsdlib::constants::k_PiD)))), (1.0 / 3.0)),
+static const std::array<double, 3> k_OdfDimInitValue = {std::pow((0.75 * ((ebsdlib::constants::k_PiD)-std::sin((ebsdlib::constants::k_PiD)))), (1.0 / 3.0)),
                                                         std::pow((0.75 * ((ebsdlib::constants::k_PiOver2D)-std::sin((ebsdlib::constants::k_PiOver2D)))), (1.0 / 3.0)),
                                                         std::pow((0.75 * ((ebsdlib::constants::k_PiD)-std::sin((ebsdlib::constants::k_PiD)))), (1.0 / 3.0))};
 // Dividing by half the bin count makes the inverse grid span from -init to +init, as required by the forward ODF map.
@@ -338,7 +338,7 @@ EulerDType MonoclinicOps::determineEulerAngles(double random[3], int choose) con
   phi[1] = static_cast<int32_t>((choose / Monoclinic::k_OdfNumBins[0]) % Monoclinic::k_OdfNumBins[1]);
   phi[2] = static_cast<int32_t>(choose / (Monoclinic::k_OdfNumBins[0] * Monoclinic::k_OdfNumBins[1]));
 
-  _calcDetermineHomochoricValuesInBall(random, init, step, phi, h1, h2, h3);
+  _calcDetermineHomochoricValuesInFundamentalZone(random, init, step, phi, h1, h2, h3);
 
   RodriguesDType ro = HomochoricDType(h1, h2, h3).toRodrigues();
   ro = getODFFZRod(ro);
