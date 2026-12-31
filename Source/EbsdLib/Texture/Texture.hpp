@@ -83,8 +83,8 @@ public:
    * @param normalize If true, normalizes the ODF to unit total weight.
    * @return ODF bin weights in the selected crystal structure's homochoric grid.
    *
-   * The random baseline is proportional to each bin's estimated volume inside the homochoric ball.
-   * Weighted entries retain their Gaussian spread. Grids entirely inside the ball retain their existing arithmetic.
+   * The random baseline is proportional to each bin's estimated volume inside the fundamental zone.
+   * Weighted entries retain their Gaussian spread.
    */
   template <typename T, class LaueOps, class Container>
   static Container CalculateODFData(const ODFTableEntries& odfTableEntries, bool normalize)
@@ -198,29 +198,20 @@ public:
     else
     {
       float remainingWeight = totalWeight - totalAddWeight;
-      std::vector<double> inBallFractions(ops.getODFSize());
+      std::vector<double> zoneFractions(ops.getODFSize());
       double totalFraction = 0.0;
-      for(size_t binIndex = 0; binIndex < inBallFractions.size(); ++binIndex)
+      for(size_t binIndex = 0; binIndex < zoneFractions.size(); ++binIndex)
       {
-        inBallFractions[binIndex] = ops.odfBinInBallFraction(static_cast<int>(binIndex));
-        totalFraction += inBallFractions[binIndex];
+        zoneFractions[binIndex] = ops.odfBinFundamentalZoneFraction(static_cast<int>(binIndex));
+        totalFraction += zoneFractions[binIndex];
       }
-      if(totalFraction == static_cast<double>(ops.getODFSize()))
-      {
-        // Preserve the arithmetic for grids entirely inside the ball.
-        float background = remainingWeight / static_cast<float>(ops.getODFSize());
-        for(int i = 0; i < ops.getODFSize(); i++)
-        {
-          odf[i] += background;
-        }
-      }
-      else if(totalFraction > 0.0)
+      if(totalFraction > 0.0)
       {
         // Equal homochoric volumes have equal random-orientation probability.
         const double background = static_cast<double>(remainingWeight) / totalFraction;
-        for(size_t binIndex = 0; binIndex < inBallFractions.size(); ++binIndex)
+        for(size_t binIndex = 0; binIndex < zoneFractions.size(); ++binIndex)
         {
-          odf[binIndex] += background * inBallFractions[binIndex];
+          odf[binIndex] += background * zoneFractions[binIndex];
         }
       }
     }

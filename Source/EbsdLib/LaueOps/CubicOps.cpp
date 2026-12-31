@@ -773,7 +773,7 @@ EulerDType CubicOps::determineEulerAngles(double random[3], int choose) const
   phi[1] = static_cast<int32_t>((choose / CubicHigh::k_OdfNumBins[0]) % CubicHigh::k_OdfNumBins[1]);
   phi[2] = static_cast<int32_t>(choose / (CubicHigh::k_OdfNumBins[0] * CubicHigh::k_OdfNumBins[1]));
 
-  _calcDetermineHomochoricValuesInBall(random, init, step, phi, h1, h2, h3);
+  _calcDetermineHomochoricValuesInFundamentalZone(random, init, step, phi, h1, h2, h3);
 
   RodriguesDType ro = HomochoricDType(h1, h2, h3).toRodrigues();
   ro = getODFFZRod(ro);
